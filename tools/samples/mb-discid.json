@@ -1,0 +1,14 @@
+{"id":"testDiscId0000000000000000-","offset-count":3,"releases":[
+ {"id":"00000000-0000-4000-8000-000000000001","title":"Paper Lanterns","date":"1986-05-12","country":"GB","barcode":"5000000000017","disambiguation":"","artist-credit":[{"name":"The Kite Theory","joinphrase":""}],"label-info":[{"label":{"name":"Northern Records"}}],
+  "media":[{"position":1,"format":"CD","track-count":3,"discs":[{"id":"testDiscId0000000000000000-"}],"tracks":[
+   {"position":1,"number":"1","title":"Glass City","length":241000,"artist-credit":[{"name":"The Kite Theory","joinphrase":""}]},
+   {"position":2,"number":"2","title":"Morning Tide","length":198500,"artist-credit":[{"name":"The Kite Theory","joinphrase":" feat. "},{"name":"Ada Lane","joinphrase":""}]},
+   {"position":3,"number":"3","title":"Radio Waves: Part 1/2","length":305000,"artist-credit":[{"name":"The Kite Theory","joinphrase":""}]}]}]},
+ {"id":"00000000-0000-4000-8000-000000000002","title":"Paper Lanterns","date":"1987","country":"US","barcode":"","disambiguation":"US pressing","artist-credit":[{"name":"The Kite Theory","joinphrase":""}],"label-info":[],
+  "media":[{"position":1,"format":"CD","track-count":3,"discs":[],"tracks":[
+   {"position":1,"number":"1","title":"Glass City","length":241000},
+   {"position":2,"number":"2","title":"Morning Tide","length":198500},
+   {"position":3,"number":"3","title":"Radio Waves","length":305000}]}]},
+ {"id":"00000000-0000-4000-8000-000000000003","title":"Something Else","date":"1990","country":"DE","artist-credit":[{"name":"Other Band","joinphrase":""}],
+  "media":[{"position":1,"format":"CD","track-count":11,"discs":[],"tracks":[]}]}
+]}

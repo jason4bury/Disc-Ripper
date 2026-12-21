@@ -1,0 +1,21 @@
+{
+  "AppName": "Disc Ripper",
+  "EntryScript": "src\\Disc-Ripper.ps1",
+  "Icon": "assets\\Disc-Ripper.ico",
+  "Side": "Home",
+  "Description": "PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs into a tidy film and music library",
+  "RequireAdmin": false,
+  "Release": {
+    "Files": {
+      "Disc-Ripper.ps1": "src\\Disc-Ripper.ps1",
+      "New-DiscRipperShortcut.ps1": "src\\New-DiscRipperShortcut.ps1",
+      "Disc Ripper.cmd": "release\\Disc Ripper.cmd",
+      "assets\\Disc-Ripper.ico": "assets\\Disc-Ripper.ico",
+      "assets\\Disc-Ripper.png": "assets\\Disc-Ripper.png",
+      "README.md": "README.md",
+      "CHANGELOG.md": "CHANGELOG.md",
+      "LICENSE": "LICENSE"
+    },
+    "Shortcut": "New-DiscRipperShortcut.ps1"
+  }
+}

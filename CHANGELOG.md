@@ -1,0 +1,20 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with versions numbered
+`<major>.<minor>` and a two-digit minor (v1.00, v1.01 ... v1.10) to match the release folder names.
+
+## [Unreleased]
+
+## [1.00] - 2026-12-21
+First release.
+
+### Added
+- Films (DVD & Blu-ray) and Music CDs tabs; the right one is picked when a disc goes in (Blu-ray, DVD or audio CD), with a drive list, Read disc and Eject.
+- Films: titles read with MakeMKV (longest ticked as the main feature), name from the disc label, TMDb look-up with your own key, film or TV episodes (Show - S01E01), named Film (Year)\Film (Year).mkv with extras in Other.
+- Films queue: rip with MakeMKV, shrink with a HandBrakeCLI preset (or keep the MKV), move into the library; one rip and one shrink at a time, progress bars, pause, move up and down, remove; kept between runs.
+- Never writes over a file (adds " (2)"); work files deleted only after a safe move; eject after ripping; a plain message when MakeMKV's key or beta has run out; free-space check.
+- Music CDs: MusicBrainz Disc ID from the CD's table of contents, look-up with "Which version is yours?", Cover Art Archive cover, editable details, Add to MusicBrainz link when it isn't known.
+- CD ripping straight off the disc (retries, silence for unreadable bits) to MP3 with ffmpeg: 320 kbps or V0, ID3 tags, embedded cover and cover.jpg beside the MP3s, naming pattern in Settings.
+- Optional "Also add to CD Catalogue", with a backup first and no duplicates.
+- Settings (stays open after Save), first-run setup, Install buttons (winget) for MakeMKV, HandBrakeCLI and ffmpeg, Help, About, Light / Dark / same as Windows, copper look and icon.
