@@ -204,16 +204,44 @@ $script:Window.Add_ContentRendered({
                             $ui.BarCd.Visibility = 'Collapsed'
                             Show-Releases @()
                             Test-Check 'Not on MusicBrainz: Add to MusicBrainz link' ($ui.TxtMbAdd.Visibility -eq 'Visible' -and "$($ui.LnkMbAdd.NavigateUri)" -like 'https://musicbrainz.org/cdtoc/attach?id=*&tracks=10&toc=1+10+176310+150*') "$($ui.LnkMbAdd.NavigateUri)"
+                            Show-NotFound @{ MbError = 'The remote server returned an error: (503) Server Unavailable.'; GnuError = ''; GnuTried = $false }
+                            $id = $script:Toc.DiscId()
+                            Test-Check 'MusicBrainz busy: Disc ID on its own line, then why and what to do' ($ui.TxtMbInfo.Text -like "Disc ID $id`n`nMusicBrainz couldn't be reached (*(503)*).`n*press Read disc to try again*Tip: put your email in Settings*" -and $ui.TxtMbAdd.Visibility -eq 'Collapsed') $ui.TxtMbInfo.Text
+                            $script:LookingUp = $true; $script:WebShared.Note = 'MusicBrainz is busy, trying again (2 of 4)...'
+                            Show-LookupNote
+                            Test-Check 'While it''s tried again, it says so' ($ui.TxtMbInfo.Text -eq "Disc ID $id`n`nMusicBrainz is busy, trying again (2 of 4)..." -and $ui.TxtStatus.Text -eq $script:WebShared.Note) $ui.TxtMbInfo.Text
+                            $script:LookingUp = $false; $script:WebShared.Note = ''; Show-LookupNote
+                            Show-NotFound @{ MbError = ''; GnuError = ''; GnuTried = $true }
+                            Test-Check 'Not on MusicBrainz or GnuDB' ($ui.TxtMbInfo.Text -like "*doesn't know this CD.`nGnuDB doesn't know it either.*" -and $ui.TxtMbAdd.Visibility -eq 'Visible') $ui.TxtMbInfo.Text
+                            $g = ConvertFrom-CddbEntry -Text ([IO.File]::ReadAllText((Join-Path $script:TestDir 'samples\gnudb-read.txt'))) -First 1 -Tracks 10 -Category 'rock'
+                            Show-Releases @($g)
+                            Test-Check 'Found on GnuDB: details filled in, says where from' ($ui.TxtMbInfo.Text -like 'Found on GnuDB: 1986*Disc ID *GnuDB has no covers*' -and $ui.TxtAlbum.Text -eq 'Paper Lanterns' -and $ui.TxtGenre.Text -eq 'Pop' -and $script:Tracks[1].Title -like 'Morning Tide (A Very Long*') $ui.TxtMbInfo.Text
+                            Test-Check 'Music folder set: no Settings link' ($ui.TxtMusicSetLink.Visibility -eq 'Collapsed') ''
+                            $keep = $script:Settings.MusicFolder; $script:Settings.MusicFolder = ''; Update-MusicPreview
+                            Test-Check 'No Music folder: an Open Settings link under the note' ($ui.TxtMusicSetLink.Visibility -eq 'Visible' -and $ui.TxtMusicSaveAs.Text -eq 'Pick your Music folder in Settings first.') ''
+                            $script:Settings.MusicFolder = $keep; Update-MusicPreview
                             Select-Tab 'films'
+                            $keep = $script:Settings.FilmsFolder; $script:Settings.FilmsFolder = ''; Update-FilmPreview
+                            Test-Check 'No Films folder: an Open Settings link' ($ui.TxtFilmsSetLink.Visibility -eq 'Visible' -and $ui.LnkFilmsSet.Inlines.FirstInline.Text -like '*Films folder') ''
+                            $script:Settings.FilmsFolder = $keep; Update-FilmPreview
+                            Test-Check 'Films folder set: no link' ($ui.TxtFilmsSetLink.Visibility -eq 'Collapsed') ''
                         }
                         9 { Show-TestDialog { Show-Help } 'shot-help.png' }
                         10 { Show-TestDialog { Show-About -Owner $script:Window } 'shot-about.png' { param($w) Test-Check 'About description matches the README' ($w.FindName('AboutDescription').Text -eq "$script:Description.") } }
                         11 {
-                            Show-TestDialog { Show-Settings } 'shot-settings.png' {
+                            Show-TestDialog { Show-Settings -Focus 'TxtMusic' } 'shot-settings.png' {
                                 param($w)
+                                Test-Check 'Settings opened at the Music folder' ($w.FindName('TxtMusic').IsKeyboardFocusWithin) ''
+                                Test-Check 'GnuDB email box with its Clear button' ($w.FindName('TxtGnudb').Tag -is [Windows.Controls.Button]) ''
                                 Test-Check 'Settings: Cancel before saving' ($w.FindName('BtnClose').Content -eq 'Cancel') ''
                                 $w.FindName('BtnSave').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
                                 Test-Check 'Settings stay open after Save, Cancel becomes Close' ($w.IsVisible -and $w.FindName('BtnClose').Content -eq 'Close' -and $w.FindName('TxtSaved').Text -like 'Saved*') "$($w.FindName('TxtSaved').Text)"
+                                $w.FindName('TxtGnudb').Text = 'not an email'
+                                $w.FindName('BtnSave').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                                Test-Check 'A GnuDB email that isn''t one isn''t saved' ($w.FindName('TxtSaved').Text -like 'Not saved: the GnuDB email*' -and -not $script:Settings.GnudbEmail) $w.FindName('TxtSaved').Text
+                                $w.FindName('TxtGnudb').Text = 'someone@example.com'
+                                $w.FindName('BtnSave').RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+                                Test-Check 'A GnuDB email is saved' ($script:Settings.GnudbEmail -eq 'someone@example.com') "$($script:Settings.GnudbEmail)"
                                 Test-Check 'Pattern example in Settings' ($w.FindName('TxtPatternShow').Text -eq 'Such as: D:\Media\Music\The Band\The Album\The Band - The Song.mp3') $w.FindName('TxtPatternShow').Text
                                 $script:Runner.MakeMkv = ''; $script:Runner.HandBrake = ''   # (Save looked for the programs again: nothing is to run in this test)
                             }

@@ -22,6 +22,7 @@ Disc Ripper is a PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs in
 **Music CDs**
 
 - **Finds the CD on MusicBrainz** by its Disc ID (worked out from the CD's table of contents), with **Which version is yours?** when there are several, and the cover from the Cover Art Archive.
+- **Busy or unknown?** If MusicBrainz is busy it's asked again by itself (up to four times). Put your email in Settings and [GnuDB](https://gnudb.org/), a second free CD list, is asked too when MusicBrainz can't help (GnuDB asks every program for an email it can reach the user at).
 - **Everything can be changed**: artist, album, year, genre and each track's title and artist. Not on MusicBrainz? Type the details in, and **Add to MusicBrainz** opens the page for adding it.
 - **Tagged MP3s**: each track is read straight off the CD (a scratched bit is tried again, then left as a moment of silence) and made into an MP3 with ffmpeg: 320 kbps or V0, ID3 tags and the cover inside, plus `cover.jpg` beside them.
 - **Your naming pattern**, such as `{AlbumArtist}\{Album}\{Artist} - {Title}`, with a live example in Settings.
@@ -69,14 +70,17 @@ Double-click **Build.cmd** in the repo folder. It reads `build.json`, checks eve
 
 ## 🚀 Usage
 
-1. Start Disc Ripper (the shortcut, the Start menu, or **Disc Ripper.cmd**).
-2. ...
+1. Start Disc Ripper (the shortcut, the Start menu, or **Disc Ripper.cmd**). The first time, it asks where your Films, TV and Music folders are and shows which programs it found. Skipped it? The Films and Music tabs show an **Open Settings** link until a folder is picked.
+2. Put a disc in. Disc Ripper reads it and opens the right tab (or press **Read disc**, F5). With more than one drive, pick it at the top.
+3. **A film**: check the ticked titles, the name and the year (**Look up on TMDb** helps), or choose **TV episodes** and type the show, season and first episode. Pick how to shrink it and press **Add to queue**. The queue does the rest; put the next disc in when a title says it's ripped.
+4. **A music CD**: check the album and track names (**Which version is yours?** if there are several), untick any tracks you don't want and press **Rip CD**.
+5. **Help** (F1) explains every part.
 
 ## ⚙️ Configuration
 
-**Where settings live:** everything Disc Ripper stores is in `%APPDATA%\Disc Ripper\`. It stays on your PC and is never inside the repo or the `Builds\` folder, so rebuilding or updating can't touch it.
+**Where settings live:** `%APPDATA%\Disc Ripper\settings.json` (folders, programs, presets, MP3 quality, naming pattern, eject choices, the GnuDB email and the look), `queue.json` (the films queue) and a log. Your TMDb key is kept encrypted for your Windows account. Rips in progress are in the work folder, `%LOCALAPPDATA%\Disc Ripper\Work` unless you choose another. Nothing is inside the repo or the `Builds\` folder, so rebuilding or updating can't touch it.
 
-Secrets such as API keys and NAS paths go in `config.local.json` (gitignored). `config.example.json` shows its shape.
+**Settings** in the app sets all of it; it stays open after **Save**. Look-ups go only to MusicBrainz, the Cover Art Archive, TMDb (if you've given a key) and GnuDB (if you've given your email, which is sent with each GnuDB look-up).
 
 ## 📝 Changelog
 
@@ -85,5 +89,9 @@ See [CHANGELOG.md](CHANGELOG.md).
 ## 📄 Licence
 
 [MIT](LICENSE). Copyright (c) 2026 Jason Rhodes.
+
+Only copy discs you own, for your own use, as the law where you live allows.
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. Album details and Disc IDs come from [MusicBrainz](https://musicbrainz.org/) (and [GnuDB](https://gnudb.org/), if you use it) and covers from the [Cover Art Archive](https://coverartarchive.org/). MakeMKV, HandBrake and ffmpeg are separate programs with their own licences; Disc Ripper only runs them. DVD and Blu-ray are trademarks of their owners.
 
 Created by Jason Rhodes, built with Claude (Anthropic).

@@ -29,6 +29,7 @@
 #>
 [CmdletBinding()]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'A console test: coloured pass and fail lines')]
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidOverwritingBuiltInCmdlets', '', Justification = 'A stand-in Invoke-WebRequest, so the busy-server tests need no internet')]
 param([switch]$Online, [switch]$Keep)
 
 $ErrorActionPreference = 'Stop'
@@ -144,6 +145,71 @@ try {
     $err = ''; try { [void][DiscRip.Toc]::FromBytes($data) } catch { $err = $_.Exception.InnerException.Message }
     Test-That 'A data-only disc is not a music CD' ($err -like '*data disc*') $err
     Test-That 'Add to MusicBrainz link' ((Get-MbAddUrl $toc) -eq "https://musicbrainz.org/cdtoc/attach?id=I5l9cCSFccLKFEKS.7wqSZAorPU-&tracks=12&toc=$docToc")
+
+    Write-Host 'GnuDB (CDDB) disc ID' -ForegroundColor Cyan
+    # MusicBrainz' page for the same CD gives its FreeDB ID: a70de90c.
+    Test-That 'CDDB ID of the documentation''s CD' ($toc.CddbId() -eq 'a70de90c') $toc.CddbId()
+    Test-That 'CDDB query: ID, count, offsets, seconds' ($toc.CddbQuery() -eq 'a70de90c 12 150 22767 41887 58317 72102 91375 104652 115380 132165 143932 159870 174597 3563') $toc.CddbQuery()
+    Test-That 'Enhanced CD: CDDB counts the data track and the real end' ($raw.DataTrack -eq 13 -and $raw.CddbId() -eq 'b70f9e0d' -and $raw.CddbQuery() -like 'b70f9e0d 13 150 * 278657 4000') $raw.CddbQuery()
+    Test-That 'Hello: from the email in Settings, then the program' ((Get-CddbHello ' someone@example.com ') -eq "someone+example.com+DiscRipper+$($script:AppVersion)") (Get-CddbHello 'someone@example.com')
+
+    Write-Host 'GnuDB answers' -ForegroundColor Cyan
+    $m = ConvertFrom-CddbMatch "200 rock 2a0b2e03 The Kite Theory / Paper Lanterns"
+    Test-That 'One exact match (200)' ($m.Count -eq 1 -and $m[0].Category -eq 'rock' -and $m[0].DiscId -eq '2a0b2e03' -and $m[0].Title -eq 'The Kite Theory / Paper Lanterns')
+    $m = ConvertFrom-CddbMatch "211 Found inexact matches, list follows (until terminating ``.')`r`nrock 2a0b2e03 The Kite Theory / Paper Lanterns`r`nmisc 2a0b2e04 The Kite Theory / Paper Lanterns (US)`r`n.`r`n"
+    Test-That 'A list of matches (211)' ($m.Count -eq 2 -and $m[1].Category -eq 'misc' -and $m[1].DiscId -eq '2a0b2e04')
+    $m = ConvertFrom-CddbMatch "202 No match for disc ID 2a0b2e03.`r`n"
+    Test-That 'No match (202) = nothing, no error' ($m.Count -eq 0)
+    $err = ''; try { [void](ConvertFrom-CddbMatch "210 Found exact matches, list follows (until terminating ``.')`r`ndata 940aa213 500 Unknown application / developer email for DiscRipper 1.00 see https://gnudb.org/howtognudb.php`r`n.`r`n") } catch { $err = $_.Exception.Message }
+    Test-That 'GnuDB turning the program down is an error, not a CD' ($err -like 'GnuDB: 500 Unknown application*') $err
+    $err = ''; try { [void](ConvertFrom-CddbMatch "403 Database entry is corrupt.") } catch { $err = $_.Exception.Message }
+    Test-That 'Other refusals are errors' ($err -eq 'GnuDB: 403 Database entry is corrupt.') $err
+    $g = ConvertFrom-CddbEntry -Text ([IO.File]::ReadAllText((Join-Path $here 'samples\gnudb-read.txt'))) -First 1 -Tracks 3 -Category 'rock'
+    Test-That 'Entry: artist, album, year, genre, from GnuDB' ($g.Artist -eq 'The Kite Theory' -and $g.Title -eq 'Paper Lanterns' -and $g.Year -eq '1986' -and $g.Genre -eq 'Pop' -and $g.Source -eq 'GnuDB' -and $g.Id -eq '')
+    Test-That 'Entry: tracks, a title over two lines joined' ($g.Tracks.Count -eq 3 -and $g.Tracks[1].Title -eq 'Morning Tide (A Very Long Title That GnuDB Splits Over Two Lines)' -and $g.Tracks[2].Number -eq 3 -and $g.Tracks[0].Artist -eq 'The Kite Theory') $g.Tracks[1].Title
+    $v = ConvertFrom-CddbEntry -Text ([IO.File]::ReadAllText((Join-Path $here 'samples\gnudb-various.txt'))) -First 1 -Tracks 2 -Category 'misc'
+    Test-That 'Various artists: each track''s artist split off' ($v.Artist -eq 'Various' -and $v.Tracks[0].Artist -eq 'Ada Lane' -and $v.Tracks[0].Title -eq 'Night Ferry' -and $v.Tracks[1].Artist -eq 'The Kite Theory' -and $v.Tracks[1].Title -eq 'Copper Sky' -and $v.Genre -eq '' -and $v.Year -eq '')
+
+    Write-Host 'Busy servers (a stand-in for the web)' -ForegroundColor Cyan
+    # Invoke-WebRequest is swapped for a stand-in here; nothing goes on the internet.
+    $script:RetryDelays = @(0, 0, 0)
+    $script:Fake = @{ Calls = 0; FailFor = 0; Code = 503; Notes = @(); Urls = @() }
+    function Invoke-WebRequest {
+        param($Uri, $UserAgent, [switch]$UseBasicParsing, $TimeoutSec, $Headers)
+        $script:Fake.Calls++; $script:Fake.Urls += $Uri; $script:Fake.Notes += [string]$script:WebShared.Note
+        $script:Fake.Agent = $UserAgent; $script:Fake.Accept = $Headers.Accept
+        if ($script:Fake.Calls -le $script:Fake.FailFor) {
+            if ($script:Fake.Code -eq 0) { throw (New-Object Net.WebException 'The operation has timed out') }
+            throw (New-Object Net.WebException "The remote server returned an error: ($($script:Fake.Code)) Server Unavailable.")
+        }
+        $body = if ($Uri -like '*cddb+query*') { "200 rock 2a0b2e03 The Kite Theory / Paper Lanterns" } elseif ($Uri -like '*cddb+read*') { [IO.File]::ReadAllText((Join-Path $here 'samples\gnudb-read.txt')) } else { '{"ok":true}' }
+        [pscustomobject]@{ RawContentStream = (New-Object IO.MemoryStream (, [Text.Encoding]::UTF8.GetBytes($body))) }
+    }
+    $script:Fake.FailFor = 2
+    $t0 = Get-Date
+    $txt = Invoke-WebJson 'https://musicbrainz.org/ws/2/test'
+    Test-That 'Busy twice (503), then it answers: asked 3 times' ($txt -eq '{"ok":true}' -and $script:Fake.Calls -eq 3) "$($script:Fake.Calls) calls"
+    Test-That 'It says it''s trying again (2 of 4, 3 of 4)' ($script:Fake.Notes[1] -eq 'MusicBrainz is busy, trying again (2 of 4)...' -and $script:Fake.Notes[2] -eq 'MusicBrainz is busy, trying again (3 of 4)...' -and $script:WebShared.Note -eq '') ($script:Fake.Notes -join ' | ')
+    Test-That 'No more than one request a second' (((Get-Date) - $t0).TotalSeconds -ge 2.1) "$([Math]::Round(((Get-Date) - $t0).TotalSeconds, 1)) s for 3 requests"
+    Test-That 'Names the program (User-Agent) and asks for JSON' ($script:Fake.Agent -eq "DiscRipper/$($script:AppVersion) ( https://github.com/jason4bury/Disc-Ripper )" -and $script:Fake.Accept -eq 'application/json') $script:Fake.Agent
+    $script:Fake.Calls = 0; $script:Fake.FailFor = 9; $script:Fake.Notes = @()
+    $err = ''; try { [void](Invoke-WebJson 'https://musicbrainz.org/ws/2/test') } catch { $err = $_.Exception.Message }
+    Test-That 'Still busy after 4 tries: gives up with the reason' ($script:Fake.Calls -eq 4 -and $err -like '*(503)*' -and $script:WebShared.Note -eq '') "$($script:Fake.Calls) calls: $err"
+    $script:Fake.Calls = 0; $script:Fake.FailFor = 1; $script:Fake.Code = 0
+    $txt = Invoke-WebJson 'https://musicbrainz.org/ws/2/test'
+    Test-That 'A time-out is tried again too' ($script:Fake.Calls -eq 2 -and $txt -eq '{"ok":true}') "$($script:Fake.Calls) calls"
+    $script:Fake.Calls = 0; $script:Fake.FailFor = 1; $script:Fake.Code = 404
+    $err = ''; try { [void](Invoke-WebJson 'https://musicbrainz.org/ws/2/test') } catch { $err = $_.Exception.Message }
+    Test-That 'Not found (404) isn''t asked again' ($script:Fake.Calls -eq 1 -and $err -like '*(404)*') "$($script:Fake.Calls) calls"
+    $script:Fake.Calls = 0; $script:Fake.FailFor = 1; $script:Fake.Code = 404
+    $none = Find-CdOnMusicBrainz $toc
+    Test-That 'MusicBrainz 404 = it doesn''t know the CD (no error)' ($none.Count -eq 0)
+    $script:Fake.Calls = 0; $script:Fake.FailFor = 0; $script:Fake.Urls = @()
+    $gr = Find-CdOnGnudb -Query $toc.CddbQuery() -Email 'someone@example.com' -First 1 -Tracks 3
+    Test-That 'GnuDB look-up: query, then read the match' ($gr.Count -eq 1 -and $gr[0].Title -eq 'Paper Lanterns' -and $script:Fake.Calls -eq 2 -and $script:Fake.Accept -eq 'text/plain') "$($gr.Count) found, $($script:Fake.Calls) calls"
+    Test-That 'GnuDB URLs: the query and the hello with that email' ($script:Fake.Urls[0] -like 'https://gnudb.gnudb.org/~cddb/cddb.cgi?hello=someone+example.com+DiscRipper+*&proto=6&cmd=cddb+query+a70de90c+12+150+22767+*+3563' -and $script:Fake.Urls[1] -like '*&cmd=cddb+read+rock+2a0b2e03') ($script:Fake.Urls -join ' | ')
+    Remove-Item function:Invoke-WebRequest
+    $script:RetryDelays = @(2, 4, 8)
 
     Write-Host 'MusicBrainz and TMDb answers' -ForegroundColor Cyan
     $rels = ConvertFrom-MbDiscId ([IO.File]::ReadAllText((Join-Path $here 'samples\mb-discid.json'))) 'testDiscId0000000000000000-' 3

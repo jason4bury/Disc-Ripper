@@ -1,0 +1,26 @@
+210 rock 2a0b2e03 CD database entry follows (until terminating `.')
+# xmcd
+#
+# Made-up entry for tools\Test-Engine.ps1 (not a real CD).
+#
+# Track frame offsets:
+#        150
+#        18732
+#        35160
+#
+# Disc length: 750 seconds
+#
+DISCID=2a0b2e03
+DTITLE=The Kite Theory / Paper Lanterns
+DYEAR=1986
+DGENRE=Pop
+TTITLE0=Glass City
+TTITLE1=Morning Tide (A Very Long Title That GnuDB Splits Over Two
+TTITLE1= Lines)
+TTITLE2=Radio Waves
+EXTD=
+EXTT0=
+EXTT1=
+EXTT2=
+PLAYORDER=
+.

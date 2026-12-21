@@ -463,6 +463,8 @@ namespace DiscRip {
         public int LeadOut;               // where the music ends, in frames (75 a second, counting the 2-second lead-in)
         public int[] Offsets = new int[100];
         public bool[] IsData = new bool[100];
+        public int DataTrack;             // an enhanced CD's data track (CDDB counts it), else 0
+        public int FullLeadOut;           // the real lead-out, after any data track (CDDB uses it)
         public int Tracks { get { return Last - First + 1; } }
         public int Sectors(int track) { return (track < Last ? Offsets[track + 1] : LeadOut) - Offsets[track]; }
         public double Seconds(int track) { return Sectors(track) / 75.0; }
@@ -483,6 +485,28 @@ namespace DiscRip {
             for (int t = First; t <= Last; t++) p.Add(Offsets[t].ToString());
             return string.Join("+", p.ToArray());
         }
+
+        // CDDB / GnuDB disc ID (8 hex figures): the digit sums of each track's start in seconds, the
+        // playing time and the track count, every track counted (an enhanced CD's data track too).
+        int CddbLeadOut { get { return FullLeadOut > 0 ? FullLeadOut : LeadOut; } }
+        List<int> CddbOffsets() {
+            var l = new List<int>();
+            int last = DataTrack > 0 ? DataTrack : Last;
+            for (int t = First; t <= last; t++) l.Add(Offsets[t]);
+            return l;
+        }
+        static int DigitSum(int n) { int s = 0; while (n > 0) { s += n % 10; n /= 10; } return s; }
+        public string CddbId() {
+            var o = CddbOffsets();
+            int n = 0; foreach (var x in o) n += DigitSum(x / 75);
+            int t = CddbLeadOut / 75 - o[0] / 75;
+            return (((uint)(n % 255) << 24) | ((uint)t << 8) | (uint)o.Count).ToString("x8");
+        }
+        // "discid count offset1 offset2 ... seconds", what a CDDB query asks with.
+        public string CddbQuery() {
+            var o = CddbOffsets();
+            return CddbId() + " " + o.Count + " " + string.Join(" ", o.Select(x => x.ToString()).ToArray()) + " " + (CddbLeadOut / 75);
+        }
         public static Toc FromString(string toc) {
             var n = toc.Split('+', ' ').Where(x => x.Length > 0).Select(int.Parse).ToArray();
             var r = new Toc { First = n[0], Last = n[1], LeadOut = n[2] };
@@ -502,9 +526,9 @@ namespace DiscRip {
                 if (t == 0xAA) lead = off;
                 else if (t >= 1 && t <= 99) { r.Offsets[t] = off; r.IsData[t] = data; }
             }
-            r.LeadOut = lead;
+            r.LeadOut = lead; r.FullLeadOut = lead;
             // An enhanced CD ends with a data track: the music ends 11,400 frames before it (as MusicBrainz counts it).
-            if (r.Last > r.First && r.IsData[r.Last]) { r.LeadOut = r.Offsets[r.Last] - 11400; r.Last--; }
+            if (r.Last > r.First && r.IsData[r.Last]) { r.DataTrack = r.Last; r.LeadOut = r.Offsets[r.Last] - 11400; r.Last--; }
             int audio = 0;
             for (int t = r.First; t <= r.Last; t++) if (!r.IsData[t]) audio++;
             if (audio == 0) throw new InvalidDataException("This is a data disc, not a music CD.");
@@ -1115,6 +1139,7 @@ function Get-DefaultSetting {
         EjectAfterCd  = $true
         AutoRead      = $true      # read a disc as soon as it goes in
         AlsoCdCatalogue = $false
+        GnudbEmail    = ''         # optional: GnuDB (a second CD list) asks for an email it can reach; empty = GnuDB isn't used
         Drive         = ''
         LastTab       = 'films'
         SetupDone     = $false
@@ -1225,7 +1250,7 @@ function ConvertFrom-MbDiscId {
         $date = [string]$r.date
         $label = (@($r.'label-info' | Where-Object { $_.label } | ForEach-Object { $_.label.name }) | Select-Object -Unique) -join ', '
         $out.Add([pscustomobject]@{
-                Id = [string]$r.id; Title = [string]$r.title; Artist = $albumArtist; Date = $date; Year = $(if ($date -match '^(\d{4})') { $Matches[1] } else { '' })
+                Id = [string]$r.id; Source = 'MusicBrainz'; Genre = ''; Title = [string]$r.title; Artist = $albumArtist; Date = $date; Year = $(if ($date -match '^(\d{4})') { $Matches[1] } else { '' })
                 Country = [string]$r.country; Label = $label; Barcode = [string]$r.barcode; Disambiguation = [string]$r.disambiguation
                 Format = [string]$m.format; DiscNo = [int]$m.position; DiscCount = $media.Count; TrackCount = @($list).Count
                 Tracks = @($list); Exact = [bool](@($m.discs | Where-Object { $_.id -eq $DiscId }).Count)
@@ -1234,23 +1259,109 @@ function ConvertFrom-MbDiscId {
     return , $out.ToArray()
 }
 
+function ConvertFrom-CddbEntry {
+    <# A CDDB (xmcd) entry from GnuDB, as a release like the MusicBrainz ones. First = the CD's first track number. #>
+    param([string]$Text, [int]$First = 1, [int]$Tracks = 99, [string]$Category = '')
+    $f = [ordered]@{}
+    foreach ($line in ($Text -split "\r?\n")) {
+        if ($line -match '^([A-Z]+\d*)=(.*)$') { $k = $Matches[1]; $f[$k] = "$($f[$k])$($Matches[2])" }   # a long field goes on over several lines
+    }
+    $dt = [string]$f['DTITLE']
+    $artist, $album = if ($dt -match '^(.*?) / (.*)$') { $Matches[1].Trim(), $Matches[2].Trim() } else { $dt.Trim(), $dt.Trim() }
+    $various = $artist -match '^(?i)various( artists)?$'
+    $list = for ($i = 0; $i -lt $Tracks; $i++) {
+        if (-not $f.Contains("TTITLE$i")) { break }
+        $title = ([string]$f["TTITLE$i"]).Trim(); $ta = $artist
+        if ($various -and $title -match '^(.*?) [/-] (.*)$') { $ta = $Matches[1].Trim(); $title = $Matches[2].Trim() }
+        [pscustomobject]@{ Number = $First + $i; Title = $title; Artist = $ta; Seconds = 0 }
+    }
+    $year = if ([string]$f['DYEAR'] -match '^\s*(\d{4})') { $Matches[1] } else { '' }
+    $genre = if ($f['DGENRE']) { ([string]$f['DGENRE']).Trim() } elseif ($Category -and $Category -ne 'misc') { (Get-Culture).TextInfo.ToTitleCase($Category) } else { '' }
+    return [pscustomobject]@{
+        Id = ''; Source = 'GnuDB'; Title = $album; Artist = $artist; Date = $year; Year = $year; Genre = $genre
+        Country = ''; Label = ''; Barcode = ''; Disambiguation = ''; Format = 'CD'; DiscNo = 1; DiscCount = 1
+        TrackCount = @($list).Count; Tracks = @($list); Exact = $true
+    }
+}
+
+function ConvertFrom-CddbMatch([string]$Text) {
+    <# The matches in a CDDB query answer: @{ Category; DiscId; Title }. Throws GnuDB's words when it refused. #>
+    $lines = @($Text -split "\r?\n" | Where-Object { $_.Trim() -and $_.Trim() -ne '.' })
+    if (-not $lines.Count) { throw "GnuDB didn't answer." }
+    $code = ($lines[0] -split ' ')[0]
+    if ($code -eq '202') { return , @() }
+    $rows = if ($code -eq '200') { , ($lines[0].Substring(4)) } elseif ($code -in '210', '211') { $lines | Select-Object -Skip 1 } else { throw "GnuDB: $($lines[0])" }
+    $out = foreach ($r in $rows) {
+        # GnuDB puts a refusal in the list as if it were a match: "data 940aa213 500 Unknown application ... see https://gnudb.org/...".
+        if ($r -match '^\S+ \S+ ([45]\d\d .*)$' -and $Matches[1] -match '(?i)gnudb\.org|application|e-?mail|hello') { throw "GnuDB: $($r -replace '^\S+ \S+ ', '')" }
+        if ($r -match '^(\S+) ([0-9a-f]{8}) (.*)$') { [pscustomobject]@{ Category = $Matches[1]; DiscId = $Matches[2]; Title = $Matches[3].Trim() } }
+    }
+    return , @($out)
+}
+
+function Get-CddbHello([string]$Email) {
+    <# GnuDB wants a way to reach whoever's asking: user+host from the email in Settings, then the program and version. #>
+    $user, $hostName = $Email.Trim() -split '@', 2
+    return '{0}+{1}+DiscRipper+{2}' -f [uri]::EscapeDataString($user), [uri]::EscapeDataString($hostName), $script:AppVersion
+}
+
+function Find-CdOnGnudb {
+    <# The releases GnuDB (the free CDDB list) has for this CD, at most 5. Query = Toc.CddbQuery(). #>
+    param([string]$Query, [string]$Email, [int]$First = 1, [int]$Tracks = 99)
+    $base = 'https://gnudb.gnudb.org/~cddb/cddb.cgi?hello={0}&proto=6&cmd=' -f (Get-CddbHello $Email)
+    $found = ConvertFrom-CddbMatch (Invoke-WebJson -Url ($base + 'cddb+query+' + ($Query -replace ' ', '+')) -Name 'GnuDB' -Accept 'text/plain')
+    $out = foreach ($m in @($found | Select-Object -First 5)) {
+        $text = Invoke-WebJson -Url ($base + "cddb+read+$($m.Category)+$($m.DiscId)") -Name 'GnuDB' -Accept 'text/plain'
+        if ($text -match '^210') { ConvertFrom-CddbEntry -Text $text -First $First -Tracks $Tracks -Category $m.Category }
+    }
+    return , @($out | Where-Object { $_ -and $_.Tracks.Count })
+}
+
 function Get-MbAddUrl([DiscRip.Toc]$Toc) {
     <# MusicBrainz' own page for adding a CD it doesn't know (you log in there and pick or add the album). #>
     return "https://musicbrainz.org/cdtoc/attach?id=$($Toc.DiscId())&tracks=$($Toc.Tracks)&toc=$($Toc.TocString())"
 }
 
-$script:LastWebCall = [datetime]::MinValue
+# Shared by every look-up, in the window and in the background: when the last request went (MusicBrainz
+# asks for no more than one a second) and a note to show while a busy server is being asked again.
+$script:WebShared = [hashtable]::Synchronized(@{ LastCall = [datetime]::MinValue; Note = '' })
+$script:RetryDelays = @(2, 4, 8)   # seconds to wait before trying a busy server again (4 tries in all)
+
+function Get-WebStatus($Exception) {
+    <# The HTTP status of a failed request (503 and so on), or 0 when there was no answer at all. #>
+    $code = 0
+    try { if ($Exception.Response) { $code = [int]$Exception.Response.StatusCode } } catch { Write-Verbose 'no status' }
+    if (-not $code -and "$($Exception.Message)" -match '\((\d{3})\)') { $code = [int]$Matches[1] }
+    return $code
+}
+
+function Test-WebRetry($Exception) {
+    <# $true for a busy or slow server worth asking again: 429, 500, 502, 503, 504, a time-out or a dropped connection. #>
+    $code = Get-WebStatus $Exception
+    if ($code) { return ($code -in 429, 500, 502, 503, 504) }
+    return ("$($Exception.Message)" -match '(?i)timed? ?out|connection|underlying|remote name could not be resolved|unable to connect|closed')
+}
+
 function Invoke-WebJson {
-    <# A web request (MusicBrainz asks for no more than one a second, and a name for the program). #>
-    param([string]$Url, [int]$TimeoutSec = 20)
-    $wait = 1100 - ((Get-Date) - $script:LastWebCall).TotalMilliseconds
-    if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait) }
+    <# A web request with the program's name (MusicBrainz asks for it), no more than one a second, asked again up to 3 times if the server's busy. #>
+    param([string]$Url, [int]$TimeoutSec = 20, [string]$Name = 'MusicBrainz', [string]$Accept = 'application/json')
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    try {
-        $r = Invoke-WebRequest -Uri $Url -UserAgent $script:UserAgent -UseBasicParsing -TimeoutSec $TimeoutSec -Headers @{ Accept = 'application/json' }
-        $bytes = $r.RawContentStream.ToArray()
-        return [Text.Encoding]::UTF8.GetString($bytes)
-    } finally { $script:LastWebCall = Get-Date }
+    $tries = $script:RetryDelays.Count + 1
+    for ($try = 1; ; $try++) {
+        $wait = 1100 - ((Get-Date) - $script:WebShared.LastCall).TotalMilliseconds
+        if ($wait -gt 0) { Start-Sleep -Milliseconds ([int]$wait) }
+        try {
+            $r = Invoke-WebRequest -Uri $Url -UserAgent $script:UserAgent -UseBasicParsing -TimeoutSec $TimeoutSec -Headers @{ Accept = $Accept }
+            $script:WebShared.Note = ''
+            return [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+        } catch {
+            $ex = $_.Exception
+            if ($try -ge $tries -or -not (Test-WebRetry $ex)) { $script:WebShared.Note = ''; throw }
+            $script:WebShared.Note = "$Name is busy, trying again ($($try + 1) of $tries)..."
+            Write-AppLog "$Name didn't answer ($($ex.Message)): trying again ($($try + 1) of $tries)"
+            Start-Sleep -Seconds $script:RetryDelays[$try - 1]
+        } finally { $script:WebShared.LastCall = Get-Date }
+    }
 }
 
 function Find-CdOnMusicBrainz([DiscRip.Toc]$Toc) {
@@ -1259,8 +1370,7 @@ function Find-CdOnMusicBrainz([DiscRip.Toc]$Toc) {
     $url = "https://musicbrainz.org/ws/2/discid/$id`?toc=$($Toc.TocString())&cdstubs=no&inc=artist-credits+recordings+labels&fmt=json"
     try { $json = Invoke-WebJson $url }
     catch {
-        $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { Write-Verbose 'no status' }
-        if ($code -eq 404) { return , @() }
+        if ((Get-WebStatus $_.Exception) -eq 404) { return , @() }
         throw
     }
     return , (ConvertFrom-MbDiscId $json $id $Toc.Tracks)
@@ -1969,7 +2079,9 @@ The work files are deleted only once the film is safely in its place. If shrinki
 MUSIC CDS
 Read disc reads the CD's table of contents (where each track starts) and works out its MusicBrainz Disc ID, then asks MusicBrainz (musicbrainz.org, a free music encyclopedia) which album it is. If MusicBrainz knows several versions (different countries or years), Which version is yours? lists them with their year, country, label and barcode to pick from. The cover comes from the Cover Art Archive.
 Check the details: the artist, album, year and genre, and each track's title and artist, can all be changed. Untick any tracks you don't want.
-Not found: if MusicBrainz doesn't know the CD, type the details in yourself. Add to MusicBrainz opens MusicBrainz' own page for adding this CD (you'd need a free account there), so the next person finds it.
+Busy: MusicBrainz is sometimes too busy to answer. Disc Ripper asks again by itself (up to four times, waiting a little longer each time) and says so; if it still can't get an answer, press Read disc again a minute later.
+GnuDB: a second free list of CDs, asked when MusicBrainz is busy or doesn't know a CD. GnuDB asks every program for an email address it could reach the user at, so it's only used once you've put your email in Settings (it's sent with each GnuDB look-up). GnuDB's names are typed in by its users and it has no covers, so check them.
+Not found: if neither knows the CD, type the details in yourself. Add to MusicBrainz opens MusicBrainz' own page for adding this CD (you'd need a free account there), so the next person finds it.
 Rip CD reads each track straight off the CD and makes an MP3 of it with ffmpeg, with its tags (title, artist, album artist, album, year, genre, track and disc number) and the cover inside it. The cover is also saved beside the MP3s (cover.jpg, folder.jpg, both or neither: Settings). Stop stops after the track being read.
 Where the MP3s go: the Music folder, named by the pattern in Settings. The usual one is {AlbumArtist}\{Album}\{Artist} - {Title}, such as Music\The Band\The Album\The Band - The Song.mp3. The fields you can use are {AlbumArtist}, {Artist}, {Album}, {Year}, {Track} (01, 02 ...), {Disc}, {Title} and {Genre}; a backslash makes a folder. Anything Windows doesn't allow in a name is swapped or left out.
 Quality (Settings): 320 kbps (the same size for every second, the most widely played) or V0 (the best variable bit rate, a little smaller).
@@ -1980,14 +2092,14 @@ KEYBOARD
 F1: this Help. F5: Read disc. Esc in a type-in box: clear it.
 
 SETTINGS
-Folders: Films, TV, Music and the work folder (rips in progress; a Blu-ray needs up to 50 GB free there). Programs: where MakeMKV, HandBrakeCLI and ffmpeg are, with Install buttons. Shrinking: the presets for Blu-rays and DVDs, and whether to keep every audio track and subtitle (otherwise HandBrake keeps its usual choice). Music: quality, naming pattern and the cover picture's name. TMDb key. Eject after ripping, eject after a CD, and read discs as soon as they go in. Look: Light, Dark or the same as Windows (used from the next start). Settings stays open after Save; Close shuts it.
+Folders: Films, TV, Music and the work folder (rips in progress; a Blu-ray needs up to 50 GB free there). Programs: where MakeMKV, HandBrakeCLI and ffmpeg are, with Install buttons. Shrinking: the presets for Blu-rays and DVDs, and whether to keep every audio track and subtitle (otherwise HandBrake keeps its usual choice). Music: quality, naming pattern, the cover picture's name and your email for GnuDB (optional). TMDb key. Eject after ripping, eject after a CD, and read discs as soon as they go in. Look: Light, Dark or the same as Windows (used from the next start). Settings stays open after Save; Close shuts it.
 
 WHERE THINGS ARE KEPT
 Your settings, TMDb key (encrypted for your Windows account) and the films queue are in %APPDATA%\Disc Ripper. Rips in progress are in the work folder (Settings). About shows the full paths.
 
 PLEASE NOTE
 Only copy discs you own, for your own use, as the law where you live allows.
-This product uses the TMDB API but is not endorsed or certified by TMDB. Album details and Disc IDs come from MusicBrainz and covers from the Cover Art Archive. MakeMKV, HandBrake and ffmpeg are separate programs with their own licences; Disc Ripper only runs them.
+This product uses the TMDB API but is not endorsed or certified by TMDB. Album details and Disc IDs come from MusicBrainz (and GnuDB, if you use it) and covers from the Cover Art Archive. MakeMKV, HandBrake and ffmpeg are separate programs with their own licences; Disc Ripper only runs them.
 '@
 
 function Show-Help {
@@ -2085,10 +2197,11 @@ $script:Works = New-Object Collections.ArrayList
 function Start-Work {
     param([scriptblock]$Work, [object[]]$Arguments = @(), [scriptblock]$Done)
     $iss = [Management.Automation.Runspaces.InitialSessionState]::CreateDefault()
-    foreach ($n in 'Write-AppLog', 'Invoke-WebJson', 'Find-CdOnMusicBrainz', 'ConvertFrom-MbDiscId', 'Get-ArtistCredit', 'Save-CoverArt', 'Find-OnTmdb', 'ConvertFrom-TmdbSearch') {
+    foreach ($n in 'Write-AppLog', 'Invoke-WebJson', 'Get-WebStatus', 'Test-WebRetry', 'Find-CdOnMusicBrainz', 'ConvertFrom-MbDiscId', 'Get-ArtistCredit', 'Save-CoverArt', 'Find-OnTmdb', 'ConvertFrom-TmdbSearch',
+                'Find-CdOnGnudb', 'ConvertFrom-CddbMatch', 'ConvertFrom-CddbEntry', 'Get-CddbHello') {
         $iss.Commands.Add((New-Object Management.Automation.Runspaces.SessionStateFunctionEntry $n, (Get-Item "function:$n").Definition))
     }
-    foreach ($v in 'UserAgent', 'LogPath', 'LastWebCall') {
+    foreach ($v in 'UserAgent', 'LogPath', 'WebShared', 'RetryDelays', 'AppVersion') {
         $iss.Variables.Add((New-Object Management.Automation.Runspaces.SessionStateVariableEntry $v, (Get-Variable -Scope Script -Name $v).Value, ''))
     }
     $rs = [runspacefactory]::CreateRunspace($iss); $rs.Open()
@@ -2108,7 +2221,6 @@ function Watch-Work {
             if ($w.PS.Streams.Error.Count) { $err = $w.PS.Streams.Error[0].Exception.Message }
         } catch { $err = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message } }
         finally { $w.PS.Dispose(); $w.RS.Dispose() }
-        $script:LastWebCall = Get-Date
         & $w.Done $result $err
     }
 }
@@ -2190,6 +2302,7 @@ function Start-ToolInstall([string]$Tool, $Owner) {
 }
 
 function Show-Settings {
+    param([string]$Focus)   # a box to start in, such as TxtMusic
     $x = Expand-Boxes @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Width="900" Height="900" MinWidth="700" MinHeight="600" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
@@ -2265,6 +2378,9 @@ STYLES
           <StackPanel><TextBlock Text="Cover picture beside the MP3s" Style="{StaticResource Label}"/><ComboBox x:Name="CmbCover"/></StackPanel>
         </Grid>
         <CheckBox x:Name="ChkEjectCd" Content="Eject the CD when it's been ripped" Margin="0,12,0,0"/>
+        <TextBlock Text="Your email for GnuDB (optional)" Style="{StaticResource Label}"/>
+        <TextBlock TextWrapping="Wrap" Foreground="{Soft}" FontSize="12.5" Margin="0,0,0,6" Text="GnuDB is a second free list of CDs, asked when MusicBrainz is busy or doesn't know a CD. It asks every program for an email address it could reach the user at, and it's sent with each GnuDB look-up. Leave it empty and GnuDB isn't used."/>
+        BOX:TxtGnudb
 
         <TextBlock Text="TMDb (film and TV names)" Style="{StaticResource Section}"/>
         <TextBlock TextWrapping="Wrap" Foreground="{Soft}" FontSize="12.5" Text="Optional. Look up on TMDb needs your own free key (an API key, 'v3 auth'). It's kept encrypted for your Windows account."/>
@@ -2290,7 +2406,7 @@ STYLES
     $f = @{}
     foreach ($n in 'TxtFilms', 'TxtTv', 'TxtMusic', 'TxtWork', 'LblWork', 'BrFilms', 'BrTv', 'BrMusic', 'BrWork', 'TxtMakeMkv', 'TxtHandBrake', 'TxtFfmpeg', 'BrMakeMkv', 'BrHandBrake', 'BrFfmpeg',
                    'InMakeMkv', 'InHandBrake', 'InFfmpeg', 'StMakeMkv', 'StHandBrake', 'StFfmpeg', 'LnkBetaKey', 'CmbBluRay', 'CmbDvd', 'ChkAllTracks', 'ChkEject', 'Rb320', 'RbV0',
-                   'TxtPattern', 'BtnUsual', 'TxtPatternShow', 'CmbCover', 'ChkEjectCd', 'TxtTmdb', 'LnkTmdb', 'ChkAutoRead', 'RbSystem', 'RbLight', 'RbDark', 'BtnSave', 'BtnClose', 'TxtSaved') {
+                   'TxtPattern', 'BtnUsual', 'TxtPatternShow', 'CmbCover', 'ChkEjectCd', 'TxtGnudb', 'TxtTmdb', 'LnkTmdb', 'ChkAutoRead', 'RbSystem', 'RbLight', 'RbDark', 'BtnSave', 'BtnClose', 'TxtSaved') {
         $f[$n] = $w.FindName($n)
         if (-not $f[$n]) { throw "Settings has no $n." }
     }
@@ -2309,6 +2425,7 @@ STYLES
     foreach ($c in 'cover.jpg', 'folder.jpg', 'Both (cover.jpg and folder.jpg)', 'None (only inside the MP3s)') { [void]$f.CmbCover.Items.Add($c) }
     $f.CmbCover.SelectedIndex = switch ($s.CoverFile) { 'folder.jpg' { 1 } 'both' { 2 } 'none' { 3 } default { 0 } }
     $f.TxtTmdb.Text = Unprotect-Secret $s.TmdbKey
+    $f.TxtGnudb.Text = $s.GnudbEmail
     switch ($s.Look) { 'Light' { $f.RbLight.IsChecked = $true } 'Dark' { $f.RbDark.IsChecked = $true } default { $f.RbSystem.IsChecked = $true } }
 
     $showTools = {
@@ -2357,6 +2474,9 @@ STYLES
             $s.Mp3Quality = if ($f.RbV0.IsChecked) { 'V0' } else { '320' }
             $s.MusicPattern = if ($f.TxtPattern.Text.Trim()) { $f.TxtPattern.Text.Trim() } else { (Get-DefaultSetting).MusicPattern }
             $s.CoverFile = @('cover.jpg', 'folder.jpg', 'both', 'none')[[Math]::Max(0, $f.CmbCover.SelectedIndex)]
+            $mail = $f.TxtGnudb.Text.Trim()
+            if ($mail -and $mail -notmatch '^[^@\s]+@[^@\s]+\.[^@\s]+$') { $f.TxtSaved.Foreground = Get-Brush 'Bad'; $f.TxtSaved.Text = 'Not saved: the GnuDB email doesn''t look like an email address (or leave it empty).'; return }
+            $s.GnudbEmail = $mail
             $s.TmdbKey = Protect-Secret $f.TxtTmdb.Text.Trim()
             $s.Look = if ($f.RbLight.IsChecked) { 'Light' } elseif ($f.RbDark.IsChecked) { 'Dark' } else { 'System' }
             Save-AppSetting
@@ -2367,6 +2487,7 @@ STYLES
         })
     $f.BtnClose.Add_Click({ $w.Close() })
     $w.Add_Closed({ $script:SettingsWindowTools = $null })
+    if ($Focus -and $f[$Focus]) { $script:SettingsFocus = $f[$Focus]; $w.Add_ContentRendered({ $script:SettingsFocus.BringIntoView(); [void]$script:SettingsFocus.Focus() }) }
     [void]$w.ShowDialog()
     if ($script:UI) { Update-FilmPreview; Update-MusicPreview }
 }
@@ -2595,6 +2716,7 @@ STYLES
             <DockPanel>
               <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
                 <TextBlock x:Name="TxtSaveAs" TextWrapping="Wrap" Foreground="{Soft}" FontSize="12.5" Margin="0,0,0,10"/>
+                <TextBlock x:Name="TxtFilmsSetLink" Margin="0,-6,0,10" Visibility="Collapsed"><Hyperlink x:Name="LnkFilmsSet" Foreground="{Accent}">Open Settings to pick the folder</Hyperlink></TextBlock>
                 <Button x:Name="BtnAddQueue" Style="{StaticResource Accent}" HorizontalAlignment="Left" Margin="0" IsEnabled="False" ToolTip="Rip, shrink and file the ticked titles">
                   <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE710;" Style="{StaticResource IconText}"/><TextBlock Text="Add to queue"/></StackPanel>
                 </Button>
@@ -2733,6 +2855,7 @@ STYLES
                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                   <ProgressBar x:Name="BarCd" Height="6" Visibility="Collapsed" Margin="0,0,0,6"/>
                   <TextBlock x:Name="TxtMusicSaveAs" TextWrapping="Wrap" Foreground="{Soft}" FontSize="12.5"/>
+                  <TextBlock x:Name="TxtMusicSetLink" Margin="0,4,0,0" Visibility="Collapsed"><Hyperlink x:Name="LnkMusicSet" Foreground="{Accent}">Open Settings to pick your Music folder</Hyperlink></TextBlock>
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -3056,6 +3179,8 @@ function Update-FilmPreview {
     if (-not $ui) { return }
     $p = Get-FilmPlan
     $ui.BtnAddQueue.IsEnabled = -not $p.Problem
+    $ui.TxtFilmsSetLink.Visibility = $(if ($p.Problem -like '*in Settings first*') { 'Visible' } else { 'Collapsed' })
+    $ui.LnkFilmsSet.Inlines.Clear(); $ui.LnkFilmsSet.Inlines.Add($(if ($ui.RbTv.IsChecked) { 'Open Settings to pick your TV folder' } else { 'Open Settings to pick your Films folder' }))
     if ($p.Problem) { $ui.TxtSaveAs.Text = $p.Problem; return }
     $first = $p.Items[0].Dest
     $free = [DiscRip.Names]::Free($first)
@@ -3258,32 +3383,65 @@ function Read-MusicCd([string]$Letter, [DiscRip.Toc]$Toc) {
     $ui.BtnVersions.Visibility = 'Collapsed'; $ui.TxtMbAdd.Visibility = 'Collapsed'
     $total = 0; for ($t = $Toc.First; $t -le $Toc.Last; $t++) { $total += $Toc.Seconds($t) }
     $ui.TxtTracksInfo.Text = '{0} {1} {2}:{3:00}' -f (Get-Plural $Toc.Tracks 'track' 'tracks'), $script:Dot, [int][Math]::Floor($total / 60), [int]($total % 60)
-    $ui.TxtMbInfo.Text = "Disc ID $($Toc.DiscId())`nLooking it up on MusicBrainz..."
+    $ui.TxtMbInfo.Text = "Disc ID $($Toc.DiscId())`n`nLooking it up on MusicBrainz..."
     Set-Status 'Asking MusicBrainz which CD this is...'
     Update-MusicPreview
     if ($env:DR_OFFLINE -eq '1') { return }
-    Start-Work -Work { param($toc) , (Find-CdOnMusicBrainz ([DiscRip.Toc]::FromString($toc))) } -Arguments @($Toc.TocString()) -Done {
-        param($res, $err)
-        if ($null -eq $script:Toc) { return }
-        if ($err) {
-            $script:UI.TxtMbInfo.Text = "Disc ID $($script:Toc.DiscId())`nMusicBrainz couldn't be reached ($err). Type the details in, or press Read disc to try again."
-            Set-Status "MusicBrainz couldn't be reached: $err" 'Warn'
-            return
+    $script:LookingUp = $true; $script:WebShared.Note = ''
+    $work = {
+        param($toc, $query, $email)
+        $t = [DiscRip.Toc]::FromString($toc)
+        $out = @{ Releases = @(); Source = ''; MbError = ''; GnuError = ''; GnuTried = $false }
+        try { $out.Releases = @(Find-CdOnMusicBrainz $t | Where-Object { $_ }); if ($out.Releases.Count) { $out.Source = 'MusicBrainz' } }
+        catch { $out.MbError = $_.Exception.Message }
+        if (-not $out.Releases.Count -and $email) {
+            $out.GnuTried = $true
+            try { $out.Releases = @(Find-CdOnGnudb -Query $query -Email $email -First $t.First -Tracks $t.Tracks | Where-Object { $_ }); if ($out.Releases.Count) { $out.Source = 'GnuDB' } }
+            catch { $out.GnuError = $_.Exception.Message }
         }
-        Show-Releases @($res | Where-Object { $_ })
+        , $out
     }
+    Start-Work -Work $work -Arguments @($Toc.TocString(), $Toc.CddbQuery(), [string]$script:Settings.GnudbEmail) -Done {
+        param($res, $err)
+        $script:LookingUp = $false
+        if ($null -eq $script:Toc) { return }
+        if ($err -or -not $res) { $res = @{ Releases = @(); MbError = "$err"; GnuError = ''; GnuTried = $false } }
+        if (@($res.Releases).Count) { Show-Releases @($res.Releases) } else { Show-NotFound $res }
+    }
+}
+
+function Show-NotFound($Result) {
+    <# Neither MusicBrainz nor GnuDB had it (or couldn't be asked): say why, and how to go on. #>
+    $ui = $script:UI
+    $lines = New-Object Collections.Generic.List[string]
+    if ($Result.MbError) { $lines.Add("MusicBrainz couldn't be reached ($($Result.MbError)).") }
+    else { $lines.Add("MusicBrainz doesn't know this CD.") }
+    if ($Result.GnuError) { $lines.Add("GnuDB couldn't be asked ($($Result.GnuError)).") }
+    elseif ($Result.GnuTried) { $lines.Add("GnuDB doesn't know it either.") }
+    $lines.Add($(if ($Result.MbError) { 'Type the details in yourself, or press Read disc to try again in a minute.' } else { 'Type the artist, album and track names in yourself, then Rip CD.' }))
+    if (-not $Result.GnuTried -and -not $script:Settings.GnudbEmail) { $lines.Add('(Tip: put your email in Settings to ask GnuDB too.)') }
+    $ui.TxtMbInfo.Text = "Disc ID $($script:Toc.DiscId())`n`n" + ($lines -join "`n")
+    if (-not $Result.MbError) {
+        $ui.TxtMbAdd.Visibility = 'Visible'
+        $ui.LnkMbAdd.NavigateUri = [Uri](Get-MbAddUrl $script:Toc)
+        Set-Status 'Not found: type the details in.' 'Warn'
+    } else { $ui.TxtMbAdd.Visibility = 'Collapsed'; Set-Status "MusicBrainz couldn't be reached: $($Result.MbError)" 'Warn' }
+}
+
+function Show-LookupNote {
+    <# While a busy server's being asked again, say so (called by the timer). #>
+    $note = [string]$script:WebShared.Note
+    if ($note -eq $script:LookupNoteShown) { return }
+    $script:LookupNoteShown = $note
+    if (-not $note -or -not $script:LookingUp -or -not $script:Toc) { return }
+    $script:UI.TxtMbInfo.Text = "Disc ID $($script:Toc.DiscId())`n`n$note"
+    Set-Status $note 'Warn'
 }
 
 function Show-Releases([object[]]$Releases) {
     $ui = $script:UI
     $script:Releases = @($Releases | Sort-Object @{ e = { -not $_.Exact } }, @{ e = { if ($_.Date) { $_.Date } else { '9999' } } })
-    if (-not $script:Releases.Count) {
-        $ui.TxtMbInfo.Text = "Disc ID $($script:Toc.DiscId())`nMusicBrainz doesn't know this CD. Type the artist, album and track names in yourself, then Rip CD."
-        $ui.TxtMbAdd.Visibility = 'Visible'
-        $ui.LnkMbAdd.NavigateUri = [Uri](Get-MbAddUrl $script:Toc)
-        Set-Status 'Not found on MusicBrainz: type the details in.' 'Warn'
-        return
-    }
+    if (-not $script:Releases.Count) { Show-NotFound @{ MbError = ''; GnuError = ''; GnuTried = $false }; return }
     $pick = 0
     if ($script:Releases.Count -gt 1) {
         $ui.BtnVersions.Visibility = 'Visible'
@@ -3299,7 +3457,7 @@ function Show-Versions {
         $note = (@($(if ($r.DiscCount -gt 1) { "Disc $($r.DiscNo) of $($r.DiscCount)" }), $r.Disambiguation, $(if (-not $r.Exact) { 'Same track layout (not this exact pressing)' })) | Where-Object { $_ }) -join "  $script:Dot  "
         @{ Main = "$($r.Artist) - $($r.Title)"; Sub = ($sub -join "  $script:Dot  "); Note = $note }
     }
-    return (Show-PickList -Title 'Which version is yours?' -Intro "MusicBrainz knows $(Get-Plural $script:Releases.Count 'version' 'versions') of this CD. The track names are usually the same; the year, label and cover can differ. Which one do you have?" -Items $items)
+    return (Show-PickList -Title 'Which version is yours?' -Intro "$($script:Releases[0].Source) knows $(Get-Plural $script:Releases.Count 'version' 'versions') of this CD. The track names are usually the same; the year, label and cover can differ. Which one do you have?" -Items $items)
 }
 
 function Use-Release($Release) {
@@ -3312,11 +3470,14 @@ function Use-Release($Release) {
     }
     $about = (@($Release.Year, $Release.Country, $Release.Label) | Where-Object { $_ }) -join ', '
     $discOf = if ($Release.DiscCount -gt 1) { "  $script:Dot  disc $($Release.DiscNo) of $($Release.DiscCount)" } else { '' }
-    $ui.TxtMbInfo.Text = "Found on MusicBrainz: $about$discOf`nDisc ID $($script:Toc.DiscId())"
+    $from = if ($Release.Source) { $Release.Source } else { 'MusicBrainz' }
+    $ui.TxtMbInfo.Text = "Found on ${from}: $about$discOf`nDisc ID $($script:Toc.DiscId())"
+    if ($from -eq 'GnuDB') { $ui.TxtMbInfo.Text += "`n(GnuDB has no covers or labels: check the names, they're typed in by its users.)" }
+    if ($Release.Genre) { $ui.TxtGenre.Text = $Release.Genre }
     $ui.ImgCover.Source = $null; $script:CoverPath = ''
     Set-Status "This is $($Release.Artist) - $($Release.Title). Check the names, then Rip CD." 'Good'
     Update-MusicPreview
-    if ($env:DR_OFFLINE -eq '1') { return }
+    if ($env:DR_OFFLINE -eq '1' -or -not $Release.Id) { return }   # (GnuDB has no covers)
     $cover = Join-Path (Get-WorkFolder) "cover-$($Release.Id).jpg"
     if (Test-Path -LiteralPath $cover) { $script:CoverPath = $cover; $ui.ImgCover.Source = Get-FileImage $cover 600; return }
     $dir = Split-Path -Parent $cover
@@ -3347,7 +3508,8 @@ function Update-MusicPreview {
     $ui = $script:UI
     if (-not $ui) { return }
     $rows = @($script:Tracks | Where-Object { $_ -and $_.Picked })
-    if (-not $script:Tracks) { $ui.TxtMusicSaveAs.Text = ''; Update-MusicButtons; return }
+    if (-not $script:Tracks) { $ui.TxtMusicSaveAs.Text = ''; $ui.TxtMusicSetLink.Visibility = 'Collapsed'; Update-MusicButtons; return }
+    $ui.TxtMusicSetLink.Visibility = $(if ($script:Settings.MusicFolder) { 'Collapsed' } else { 'Visible' })
     if (-not $script:Settings.MusicFolder) { $ui.TxtMusicSaveAs.Text = 'Pick your Music folder in Settings first.' }
     elseif (-not $rows.Count) { $ui.TxtMusicSaveAs.Text = 'Tick the tracks to rip.' }
     else {
@@ -3457,7 +3619,7 @@ try {
                    'PanelFilms', 'TxtTitlesInfo', 'BarFilmsMissing', 'BtnFilmsTools', 'TxtFilmsMissing', 'GridTitles', 'PanelNoTitles', 'ImgBig', 'TxtNoTitles', 'TxtSaveAs', 'BtnAddQueue',
                    'RbFilm', 'RbTv', 'PanelFilm', 'TxtFilmName', 'TxtYear', 'BtnTmdbFilm', 'PanelTv', 'TxtShow', 'TxtSeason', 'TxtEpisode', 'BtnTmdbTv', 'CmbPreset',
                    'BtnPause', 'BtnUp', 'BtnDown', 'BtnRemove', 'BtnOpenFolder', 'BtnClearDone', 'TxtQueueInfo', 'LstQueue', 'TxtQueueEmpty',
-                   'PanelMusic', 'ImgCover', 'TxtAlbumArtist', 'TxtAlbum', 'TxtCdYear', 'TxtGenre', 'TxtMbInfo', 'TxtMbAdd', 'LnkMbAdd', 'BtnVersions', 'BtnAllTracks', 'BtnNoTracks', 'TxtTracksInfo',
+                   'PanelMusic', 'ImgCover', 'TxtAlbumArtist', 'TxtAlbum', 'TxtCdYear', 'TxtGenre', 'TxtMbInfo', 'TxtMbAdd', 'LnkMbAdd', 'TxtMusicSetLink', 'LnkMusicSet', 'TxtFilmsSetLink', 'LnkFilmsSet', 'BtnVersions', 'BtnAllTracks', 'BtnNoTracks', 'TxtTracksInfo',
                    'BarMusicMissing', 'BtnMusicTools', 'TxtMusicMissing', 'ChkCdCatalogue', 'BtnStopCd', 'BtnRipCd', 'BarCd', 'TxtMusicSaveAs', 'GridTracks', 'PanelNoCd', 'TxtNoCd') {
         $ui[$n] = $window.FindName($n)
         if (-not $ui[$n]) { throw "The window has no $n." }
@@ -3501,6 +3663,8 @@ try {
     $ui.TabMusic.Add_Checked({ Invoke-Safely { Select-Tab 'music' } })
     $ui.BtnCancelRead.Add_Click({ if ($script:InfoJob) { $script:InfoJob.Cancel = $true; Set-Status 'Stopping MakeMKV...' } })
     $ui.BtnSettings.Add_Click({ Invoke-Safely { Show-Settings } })
+    $ui.LnkMusicSet.Add_Click({ Invoke-Safely { Show-Settings -Focus 'TxtMusic' } })
+    $ui.LnkFilmsSet.Add_Click({ Invoke-Safely { Show-Settings -Focus $(if ($script:UI.RbTv.IsChecked) { 'TxtTv' } else { 'TxtFilms' }) } })
     $ui.BtnFilmsTools.Add_Click({ Invoke-Safely { Show-Settings } })
     $ui.BtnMusicTools.Add_Click({ Invoke-Safely { Show-Settings } })
     $ui.BtnHelp.Add_Click({ Show-Help })
@@ -3553,7 +3717,7 @@ try {
     $script:Timer.Add_Tick({
             Invoke-Safely {
                 $script:Ticks++
-                Watch-Work; Watch-FilmScan; Watch-CdRip; Watch-Queue
+                Watch-Work; Show-LookupNote; Watch-FilmScan; Watch-CdRip; Watch-Queue
                 if ($script:Ticks % 3 -eq 0) { Watch-Drives }
                 foreach ($d in @($script:ToDelete | Where-Object { $_.At -lt (Get-Date) })) {
                     $script:ToDelete.Remove($d)

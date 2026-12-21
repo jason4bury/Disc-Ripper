@@ -1,0 +1,8 @@
+210 misc 1f0a2b02 CD database entry follows (until terminating `.')
+# xmcd
+DISCID=1f0a2b02
+DTITLE=Various / Harbour Hits
+DYEAR=
+TTITLE0=Ada Lane / Night Ferry
+TTITLE1=The Kite Theory - Copper Sky
+.
