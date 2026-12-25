@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.01] - 2026-12-25
+
+### Changed
+- **Help** now names every button: Save and start, Clear finished, Tick all, Untick all, Eject the CD when it's been ripped and the 320 kbps (plays everywhere) choice.
+
 ## [1.00] - 2026-12-21
 First release.
 

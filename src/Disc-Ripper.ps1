@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Disc Ripper v<version>".
 $script:AppName     = 'Disc Ripper'
-$script:AppVersion  = '1.00'
+$script:AppVersion  = '1.01'
 $script:Description = 'PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs into a tidy film and music library'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Disc-Ripper'
@@ -2059,7 +2059,7 @@ Films: MakeMKV (makemkv.com) reads DVDs and Blu-rays, and HandBrakeCLI (HandBrak
 MakeMKV is free while in beta; it needs its current beta key (from the makemkv.com forum) or a bought key. If its key or beta has run out, Disc Ripper says so: enter a new key in MakeMKV's own window (Help, Register), then rip again.
 
 GETTING STARTED
-The first time, Disc Ripper asks where your Films, TV and Music folders are. You can change them any time in Settings.
+The first time, Disc Ripper asks where your Films, TV and Music folders are. Pick them, then click Save and start (Later skips it for now). You can change them any time in Settings.
 Put a disc in. Disc Ripper notices and reads it (you can turn that off in Settings and press Read disc instead), and picks the right tab: Films for a DVD or Blu-ray, Music CDs for a music CD. If the PC has more than one disc drive, pick the one to use at the top. Eject opens the drive.
 
 FILMS (DVD & BLU-RAY)
@@ -2072,19 +2072,19 @@ Add to queue puts each ticked title on the queue. A file is never written over: 
 
 THE QUEUE
 Each title is ripped (MakeMKV copies it off the disc into the work folder), then shrunk (HandBrakeCLI), then moved into your library under its proper name. One title rips while another shrinks, so you can put the next disc in as soon as the last one is ripped; it doesn't have to wait for the shrinking. A title waits if its disc isn't in the drive, and starts when you put it back.
-The bars show how far each step has got. Pause holds a title before its next step (a running step finishes first); Resume lets it go on. Move up and Move down change the order. Remove takes a title off the list, stopping it if it's running, and its work files are deleted. Open folder shows where it went.
+The bars show how far each step has got. Pause holds a title before its next step (a running step finishes first); Resume lets it go on. Move up and Move down change the order. Remove takes a title off the list, stopping it if it's running, and its work files are deleted. Open folder shows where it went. Clear finished takes the titles that have finished (or failed) off the list.
 Eject after ripping (Settings) opens the drive when the last title from a disc has been ripped.
 The work files are deleted only once the film is safely in its place. If shrinking fails, the ripped MKV stays in the work folder. The queue is kept if you close Disc Ripper: titles that were running start their step again next time.
 
 MUSIC CDS
 Read disc reads the CD's table of contents (where each track starts) and works out its MusicBrainz Disc ID, then asks MusicBrainz (musicbrainz.org, a free music encyclopedia) which album it is. If MusicBrainz knows several versions (different countries or years), Which version is yours? lists them with their year, country, label and barcode to pick from. The cover comes from the Cover Art Archive.
-Check the details: the artist, album, year and genre, and each track's title and artist, can all be changed. Untick any tracks you don't want.
+Check the details: the artist, album, year and genre, and each track's title and artist, can all be changed. Untick any tracks you don't want; Tick all and Untick all tick or untick every track at once.
 Busy: MusicBrainz is sometimes too busy to answer. Disc Ripper asks again by itself (up to four times, waiting a little longer each time) and says so; if it still can't get an answer, press Read disc again a minute later.
 GnuDB: a second free list of CDs, asked when MusicBrainz is busy or doesn't know a CD. GnuDB asks every program for an email address it could reach the user at, so it's only used once you've put your email in Settings (it's sent with each GnuDB look-up). GnuDB's names are typed in by its users and it has no covers, so check them.
 Not found: if neither knows the CD, type the details in yourself. Add to MusicBrainz opens MusicBrainz' own page for adding this CD (you'd need a free account there), so the next person finds it.
-Rip CD reads each track straight off the CD and makes an MP3 of it with ffmpeg, with its tags (title, artist, album artist, album, year, genre, track and disc number) and the cover inside it. The cover is also saved beside the MP3s (cover.jpg, folder.jpg, both or neither: Settings). Stop stops after the track being read.
+Rip CD reads each track straight off the CD and makes an MP3 of it with ffmpeg, with its tags (title, artist, album artist, album, year, genre, track and disc number) and the cover inside it. The cover is also saved beside the MP3s (cover.jpg, folder.jpg, both or neither: Settings). Stop stops after the track being read. With Eject the CD when it's been ripped ticked (Settings), the drive opens once every track is done.
 Where the MP3s go: the Music folder, named by the pattern in Settings. The usual one is {AlbumArtist}\{Album}\{Artist} - {Title}, such as Music\The Band\The Album\The Band - The Song.mp3. The fields you can use are {AlbumArtist}, {Artist}, {Album}, {Year}, {Track} (01, 02 ...), {Disc}, {Title} and {Genre}; a backslash makes a folder. Anything Windows doesn't allow in a name is swapped or left out.
-Quality (Settings): 320 kbps (the same size for every second, the most widely played) or V0 (the best variable bit rate, a little smaller).
+Quality (Settings): 320 kbps (plays everywhere), the same size for every second and the most widely played, or V0 (the best variable bit rate, a little smaller).
 Also add to CD Catalogue: if you use CD Catalogue (another Home tool), tick this and the CD is added to its list too, with its tracks and cover. That only happens while CD Catalogue is closed, a backup of its list is made first (in Disc Ripper's folder) and a CD that's already there isn't added twice.
 A scratched CD: each bit is read up to six times; a bit that still won't read becomes a moment of silence, and the track says how many.
 
