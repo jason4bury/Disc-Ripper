@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Disc Ripper v<version>".
 $script:AppName     = 'Disc Ripper'
-$script:AppVersion  = '1.01'
+$script:AppVersion  = '1.02'
 $script:Description = 'PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs into a tidy film and music library'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Disc-Ripper'
@@ -238,7 +238,7 @@ namespace DiscRip {
                     if (Directory.Exists(Path.Combine(root, "BDMV"))) return "bluray";
                     if (Directory.Exists(Path.Combine(root, "VIDEO_TS"))) return "dvd";
                 }
-            } catch (Exception) { }
+            } catch (Exception) { /* the disc can't be looked at: decided from its tracks */ }
             if (audioTracks > 0) return "audio";
             return "data";
         }
@@ -686,7 +686,7 @@ namespace DiscRip {
                 if (Cancel) Error = "Stopped.";
             } catch (Exception e) {
                 Error = e.Message;
-                try { if (encoder != null && !encoder.HasExited) encoder.Kill(); } catch (Exception) { }
+                try { if (encoder != null && !encoder.HasExited) encoder.Kill(); } catch (Exception) { /* it has already stopped */ }
             } finally {
                 Percent = 100;
                 Finished = true;
@@ -739,7 +739,7 @@ namespace DiscRip {
             encoder.Dispose(); encoder = null; encoding = null;
         }
 
-        static void TryDelete(string p) { try { File.Delete(p); } catch (Exception) { } }
+        static void TryDelete(string p) { try { File.Delete(p); } catch (Exception) { /* best effort: the file may be gone or in use */ } }
     }
 
     // -----------------------------------------------------------------------
@@ -771,7 +771,7 @@ namespace DiscRip {
                     p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
                     p.Start();
                     p.BeginOutputReadLine(); p.BeginErrorReadLine();
-                    while (!p.WaitForExit(250)) { if (Cancel) { try { p.Kill(); } catch (Exception) { } } }
+                    while (!p.WaitForExit(250)) { if (Cancel) { try { p.Kill(); } catch (Exception) { /* it ended by itself meanwhile */ } } }
                     p.WaitForExit();
                     ExitCode = p.ExitCode;
                 }
@@ -894,13 +894,13 @@ namespace DiscRip {
             p.OutputDataReceived += h; p.ErrorDataReceived += h;
             p.Start();
             p.BeginOutputReadLine(); p.BeginErrorReadLine();
-            try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { }
+            try { p.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { /* runs at normal priority instead */ }
             return p;
         }
 
         void StartRip(QueueItem it) {
             Directory.CreateDirectory(it.WorkDir);
-            foreach (var old in Directory.GetFiles(it.WorkDir, "*.mkv")) { try { File.Delete(old); } catch (Exception) { } }
+            foreach (var old in Directory.GetFiles(it.WorkDir, "*.mkv")) { try { File.Delete(old); } catch (Exception) { /* best effort: an old file in use is left */ } }
             it.State = "Ripping"; it.Percent = 0; it.Eta = ""; it.Detail = "Starting MakeMKV...";
             ripItem = it; ripLog = new StringBuilder();
             string src = it.DriveIndex >= 0 ? "disc:" + it.DriveIndex : "dev:" + it.Drive;
@@ -921,7 +921,7 @@ namespace DiscRip {
             var it = ripItem; string log; lock (ripLog) log = ripLog.ToString();
             int code = rip.ExitCode; rip.Dispose(); rip = null; ripItem = null;
             string file = null;
-            try { file = Directory.GetFiles(it.WorkDir, "*.mkv").Select(f => new FileInfo(f)).Where(f => f.Length > 0).OrderByDescending(f => f.Length).Select(f => f.FullName).FirstOrDefault(); } catch (Exception) { }
+            try { file = Directory.GetFiles(it.WorkDir, "*.mkv").Select(f => new FileInfo(f)).Where(f => f.Length > 0).OrderByDescending(f => f.Length).Select(f => f.FullName).FirstOrDefault(); } catch (Exception) { /* folder can't be read: treated as nothing saved */ }
             bool saved = file != null && !Regex.IsMatch(log, @"(?i)\b0 titles? saved");
             if (it.State == "Ripping" && saved) {
                 it.Ripped = file; it.Percent = 100; it.Eta = "";
@@ -935,7 +935,7 @@ namespace DiscRip {
                 Message = it.Name + ": " + it.Detail;
             }
             if (EjectAfterRip && !Items.Any(x => x.DiscKey == it.DiscKey && x.Drive == it.Drive && (x.State == "Waiting" && !x.Paused))) {
-                try { CdDrive.Eject(it.Drive); Ejected = it.Drive; } catch (Exception) { }
+                try { CdDrive.Eject(it.Drive); Ejected = it.Drive; } catch (Exception) { /* the disc stays in: ejecting is only a help */ }
             }
             Changed = true;
         }
@@ -952,7 +952,7 @@ namespace DiscRip {
 
         void StartShrink(QueueItem it) {
             it.Shrunk = Path.Combine(it.WorkDir, "shrunk.mkv");
-            try { if (File.Exists(it.Shrunk)) File.Delete(it.Shrunk); } catch (Exception) { }
+            try { if (File.Exists(it.Shrunk)) File.Delete(it.Shrunk); } catch (Exception) { /* best effort: HandBrake writes over it */ }
             it.State = "Shrinking"; it.Percent = 0; it.Eta = ""; it.Detail = "HandBrake: " + it.Preset;
             shrinkItem = it; shrinkLog = new StringBuilder();
             string args = "-i " + Args.Quote(it.Ripped) + " -o " + Args.Quote(it.Shrunk) + " --preset " + Args.Quote(it.Preset);
@@ -994,7 +994,7 @@ namespace DiscRip {
                     else Copy(from, to, it);
                     it.Final = to;
                     // The work files go only once the film is safely in place.
-                    try { Directory.Delete(it.WorkDir, true); } catch (Exception) { }
+                    try { Directory.Delete(it.WorkDir, true); } catch (Exception) { /* best effort: the film is safe; work files left behind can be deleted by hand */ }
                 } catch (Exception e) { moveError = e.Message; }
                 moveDone = true;
             }) { IsBackground = true, Name = "move" }.Start();
@@ -1029,16 +1029,16 @@ namespace DiscRip {
 
         // Stops whatever the item is doing now (its program is closed) and takes it off the list.
         public void Remove(QueueItem it) {
-            if (it == ripItem) { it.State = "Removed"; try { rip.Kill(); } catch (Exception) { } }
-            if (it == shrinkItem) { it.State = "Removed"; try { shrink.Kill(); } catch (Exception) { } }
+            if (it == ripItem) { it.State = "Removed"; try { rip.Kill(); } catch (Exception) { /* it has already stopped */ } }
+            if (it == shrinkItem) { it.State = "Removed"; try { shrink.Kill(); } catch (Exception) { /* it has already stopped */ } }
             if (it == moveItem) throw new InvalidOperationException("It's being moved into the library. Wait a moment.");
             Items.Remove(it);
             Changed = true;
         }
 
         public void Stop() {
-            try { if (rip != null && !rip.HasExited) rip.Kill(); } catch (Exception) { }
-            try { if (shrink != null && !shrink.HasExited) shrink.Kill(); } catch (Exception) { }
+            try { if (rip != null && !rip.HasExited) rip.Kill(); } catch (Exception) { /* it has already stopped */ }
+            try { if (shrink != null && !shrink.HasExited) shrink.Kill(); } catch (Exception) { /* it has already stopped */ }
         }
 
         public void Move(QueueItem it, int by) {
@@ -1048,7 +1048,7 @@ namespace DiscRip {
             Changed = true;
         }
 
-        static long SafeLength(string p) { try { return new FileInfo(p).Length; } catch (Exception) { return 0; } }
+        static long SafeLength(string p) { try { return new FileInfo(p).Length; } catch (Exception) { return 0; /* file gone: counts as empty */ } }
         public static string Gb(long bytes) { return bytes >= 1L << 30 ? (bytes / (double)(1L << 30)).ToString("0.0") + " GB" : (bytes / (double)(1L << 20)).ToString("0") + " MB"; }
     }
 
@@ -1077,7 +1077,7 @@ namespace DiscRip {
                 var name = new StringBuilder(261); var fs = new StringBuilder(261);
                 GetVolumeInformation(letter.TrimEnd('\\') + "\\", name, 261, out serial, out maxLen, out flags, fs, 261);
                 return label + "|" + serial.ToString("X8") + "|" + d.TotalSize;
-            } catch (Exception) { return ""; }
+            } catch (Exception) { return ""; /* drive not ready: no disc */ }
         }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern bool GetVolumeInformation(string root, StringBuilder name, int nameSize, out uint serial, out uint maxLen, out uint flags, StringBuilder fs, int fsSize);
@@ -1090,7 +1090,7 @@ namespace DiscRip {
                         string label; string k = KeyOf(l, out label);
                         lock (keys) { keys[l] = k; labels[l] = label; }
                     }
-                } catch (Exception) { }
+                } catch (Exception) { /* a drive that went away mid-look: looked at again in 2 seconds */ }
                 for (int i = 0; i < 20 && !Stop; i++) Thread.Sleep(100);
             }
         }
@@ -1181,7 +1181,7 @@ function Unprotect-Secret([string]$Blob) {
     try {
         Add-Type -AssemblyName System.Security
         return [Text.Encoding]::UTF8.GetString([Security.Cryptography.ProtectedData]::Unprotect([Convert]::FromBase64String($Blob), $null, 'CurrentUser'))
-    } catch { return '' }
+    } catch { Write-AppLog "A saved key couldn't be read (saved on another PC or Windows account?): $($_.Exception.Message)"; return '' }
 }
 
 function Get-WorkFolder {
@@ -1649,7 +1649,7 @@ function Get-FileImage([string]$Path, [int]$Width = 0) {
         if ($Width) { $img.DecodePixelWidth = $Width }
         $img.EndInit(); $img.Freeze()
         return $img
-    } catch { return $null }
+    } catch { return $null }   # a picture that can't be read: none shown
 }
 
 # ---------------------------------------------------------------------------
@@ -1663,7 +1663,7 @@ function Test-DarkLook {
         'Light' { return $false }
         default {
             try { return ([int](Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name AppsUseLightTheme -ErrorAction Stop).AppsUseLightTheme -eq 0) }
-            catch { return $false }
+            catch { return $false }   # no Windows look setting to read: use the light look
         }
     }
 }
