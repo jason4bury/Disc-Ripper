@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.03] - 2026-12-26
+
+### Fixed
+- When Windows (or another program) asks Disc Ripper to close, it now closes, as if you'd pressed its X, instead of staying open. Before, the welcome window on the first start, or any other window that was open, stopped the request from getting through. A close request that comes while a window is open closes that window first (as if you'd pressed its Cancel), then asks "Close anyway?" as usual if something is being ripped or shrunk.
+- When Windows shuts down or signs you out, Disc Ripper stops a rip or shrink and saves the queue and settings straight away (without asking), so that step starts again next time.
+
 ## [1.02] - 2026-12-26
 ### Changed
 - When something goes wrong quietly behind the scenes (for example a saved TMDB key that can't be read), it's now written to the log, so it's easier to find out why. Nothing else changes in how the app works.

@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Disc Ripper v<version>".
 $script:AppName     = 'Disc Ripper'
-$script:AppVersion  = '1.02'
+$script:AppVersion  = '1.03'
 $script:Description = 'PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs into a tidy film and music library'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Disc-Ripper'
@@ -2546,10 +2546,135 @@ STYLES
             $w.Close()
         })
     $g.SetLater.Add_Click({ $script:Settings.SetupDone = $true; Save-AppSetting; $w.Close() })
-    [void]$w.ShowDialog()
+    Show-OverWindow $w   # (not ShowDialog: the app can still be closed while it's open)
     return $script:SetupSaved
 }
 #endregion FORMS
+
+#region CLOSE-REQUESTS
+# ---------------------------------------------------------------------------
+#  Close requests from outside the window: Windows shutting down or signing
+#  out, or a program or script asking the app to close. A dialog that's open
+#  disables the main window, so a close request that comes then closes the
+#  dialogs first (as Cancel) and then the window, the way its X does. The
+#  first-start dialog leaves the main window enabled (Show-OverWindow), so
+#  Windows' "close this window" reaches it even then.
+# ---------------------------------------------------------------------------
+if (-not ('HomeTools.CloseRequest' -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace HomeTools {
+    public class CloseRequest {
+        public event EventHandler CloseWhileBusy;   // WM_CLOSE came while a dialog has the window disabled
+        public event EventHandler SessionEnding;    // Windows is shutting down or signing out
+        public bool Ending;                         // Windows has asked whether the session may end
+
+        // Hooked into the main window's messages (HwndSource.AddHook).
+        public IntPtr Hook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) {
+            if (msg == 0x0010 && !IsWindowEnabled(hwnd)) {            // WM_CLOSE while a dialog is open
+                handled = true;
+                if (CloseWhileBusy != null) CloseWhileBusy(this, EventArgs.Empty);
+            } else if (msg == 0x0011) {                               // WM_QUERYENDSESSION: Windows' own answer (yes) stands
+                Ending = true;
+            } else if (msg == 0x0016) {                               // WM_ENDSESSION
+                if (wParam == IntPtr.Zero) Ending = false;             // the shut-down was called off
+                else if (SessionEnding != null) SessionEnding(this, EventArgs.Empty);
+            }
+            return IntPtr.Zero;
+        }
+
+        public static bool IsEnabled(IntPtr hwnd) { return IsWindowEnabled(hwnd); }
+
+        // Asks Windows' own dialogs on this thread (a folder picker, a message box) to close, as Cancel.
+        public static int CloseNativeDialogs() {
+            List<IntPtr> found = new List<IntPtr>();
+            EnumThreadWindows(GetCurrentThreadId(), delegate (IntPtr h, IntPtr l) {
+                StringBuilder c = new StringBuilder(64);
+                GetClassName(h, c, c.Capacity);
+                if (IsWindowVisible(h) && c.ToString() == "#32770") found.Add(h);
+                return true;
+            }, IntPtr.Zero);
+            foreach (IntPtr h in found) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            return found.Count;
+        }
+
+        delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+        [DllImport("user32.dll")] static extern bool EnumThreadWindows(uint threadId, EnumProc proc, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int size);
+        [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+        [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    }
+}
+'@
+}
+
+function Show-OverWindow([Windows.Window]$Dialog) {
+    <# Shows a first-start dialog over the main window and waits for it, like ShowDialog, but without
+       disabling the main window, so Windows (or a script) can still close the app while it's open. The
+       main window takes no clicks or keys meanwhile. #>
+    $content = $script:Window.Content
+    $content.IsEnabled = $false
+    $script:OverFrame = New-Object Windows.Threading.DispatcherFrame
+    $Dialog.Add_Closed({ $script:OverFrame.Continue = $false })
+    $Dialog.Show()
+    [Windows.Threading.Dispatcher]::PushFrame($script:OverFrame)
+    $content.IsEnabled = $true
+}
+
+function Get-OpenDialog([Windows.Window]$Owner) {
+    <# The app's own windows open over $Owner, innermost first. #>
+    foreach ($o in @($Owner.OwnedWindows)) {
+        Get-OpenDialog $o
+        if ($o.IsVisible) { $o }
+    }
+}
+
+function Request-AppClose([switch]$Force) {
+    <# A close request that came while a dialog was open (or Windows shutting down): close the dialogs
+       (as Cancel), then the main window the way its X does. Tried a few times a second for up to 6 s. #>
+    if ($script:AskingToClose -and -not $Force) { return }   # the "close anyway?" question is already showing (-Force: Windows is shutting down)
+    $script:CloseTries = 0
+    if (-not $script:CloseTimer) {
+        $script:CloseTimer = New-Object Windows.Threading.DispatcherTimer
+        $script:CloseTimer.Interval = [TimeSpan]::FromMilliseconds(150)
+        $script:CloseTimer.Add_Tick({
+                try {
+                    $script:CloseTries++
+                    $hwnd = (New-Object Windows.Interop.WindowInteropHelper $script:Window).Handle
+                    if (-not $script:Window.IsVisible) { $script:CloseTimer.Stop() }
+                    elseif ([HomeTools.CloseRequest]::IsEnabled($hwnd) -and -not @(Get-OpenDialog $script:Window).Count) { $script:CloseTimer.Stop(); $script:Window.Close() }
+                    elseif ($script:CloseTries -gt 40) { $script:CloseTimer.Stop(); Write-AppLog 'A close request came, but a dialog would not close.' }
+                    else {
+                        foreach ($d in @(Get-OpenDialog $script:Window)) { $d.Close() }
+                        [void][HomeTools.CloseRequest]::CloseNativeDialogs()
+                    }
+                } catch { $script:CloseTimer.Stop(); Write-AppLog "Closing on request: $($_.Exception.Message)" }
+            })
+    }
+    $script:CloseTimer.Start()
+}
+
+function Register-CloseRequest([Windows.Window]$Window) {
+    <# Hooks the main window's messages once it has a handle (call before it shows). #>
+    $script:CloseRequest = New-Object HomeTools.CloseRequest
+    $script:CloseRequest.add_CloseWhileBusy({ try { Write-AppLog 'Asked to close while a dialog was open.'; Request-AppClose } catch { Write-AppLog "Close request: $($_.Exception.Message)" } })
+    $script:CloseRequest.add_SessionEnding({
+            try {
+                Write-AppLog 'Windows is shutting down or signing out: stopping and saving.'
+                Close-AppWork
+                Request-AppClose -Force
+            } catch { Write-AppLog "Shutting down: $($_.Exception.Message)" }
+        })
+    $script:CloseHook = [Delegate]::CreateDelegate([Windows.Interop.HwndSourceHook], $script:CloseRequest, 'Hook')   # (kept: the window holds hooks weakly)
+    $Window.Add_SourceInitialized({ [Windows.Interop.HwndSource]::FromHwnd((New-Object Windows.Interop.WindowInteropHelper $this).Handle).AddHook($script:CloseHook) })
+}
+#endregion CLOSE-REQUESTS
 
 #region SCREEN
 # ---------------------------------------------------------------------------
@@ -3706,6 +3831,7 @@ try {
 
     $window.Add_PreviewKeyDown({
             param($s, $e)
+            if (-not $window.Content.IsEnabled) { return }   # (the first-start dialog is open)
             if ($e.Key -eq 'F1') { $e.Handled = $true; Show-Help }
             elseif ($e.Key -eq 'F5') { $e.Handled = $true; Invoke-Safely { Read-Disc } }
         })
@@ -3738,7 +3864,7 @@ try {
                 Import-Queue
                 Update-QueueView
                 Select-Tab $(if ($script:Settings.LastTab -eq 'music') { 'music' } else { 'films' })
-                if (-not $script:Settings.SetupDone -and -not $env:DR_SELFTEST) { [void](Show-Setup); Update-FilmPreview; Update-MusicPreview }
+                if (-not $script:Settings.SetupDone -and -not $env:DR_SELFTEST) { [void](Show-Setup); if (-not $window.IsVisible) { return }; Update-FilmPreview; Update-MusicPreview }
                 $waiting = @($script:Runner.Items | Where-Object { $_.State -notin 'Done', 'Failed' }).Count
                 if ($waiting) { Set-Status "$(Get-Plural $waiting 'title is' 'titles are') on the queue from last time." }
                 elseif (-not @([DiscRip.DriveWatcher]::Letters()).Count) { Set-Status 'No DVD, Blu-ray or CD drive was found on this PC.' 'Warn' }
@@ -3749,21 +3875,32 @@ try {
         })
     $window.Add_Closing({
             param($s, $e)
-            if (($script:Runner.Ripping -or $script:Runner.Shrinking -or ($script:CdJob -and -not $script:CdJob.Finished)) -and -not $env:DR_SELFTEST) {
-                if (-not (Show-AppMessage 'Something is being ripped or shrunk. Close anyway? It stops now, and starts that step again next time.' -YesText 'Close' -NoText 'Keep going')) { $e.Cancel = $true; return }
+            if ($script:WorkClosed) { return }   # (Windows is shutting down: already stopped and saved)
+            if (($script:Runner.Ripping -or $script:Runner.Shrinking -or ($script:CdJob -and -not $script:CdJob.Finished)) -and -not $env:DR_SELFTEST -and -not $script:CloseRequest.Ending) {
+                $script:AskingToClose = $true
+                try { $go = Show-AppMessage 'Something is being ripped or shrunk. Close anyway? It stops now, and starts that step again next time.' -YesText 'Close' -NoText 'Keep going' }
+                finally { $script:AskingToClose = $false }
+                if (-not $go) { $e.Cancel = $true; return }
             }
-            $script:Runner.Stop()
-            if ($script:CdJob) { $script:CdJob.Cancel = $true }
-            if ($script:InfoJob) { $script:InfoJob.Cancel = $true }
-            $script:Watcher.Stop = $true
-            $b = $window.RestoreBounds
-            if ($b.Width -gt 0 -and $b.Height -gt 0 -and -not [double]::IsInfinity($b.Width)) {
-                $script:Settings.Window = '{0},{1},{2},{3},{4}' -f [int]$b.Left, [int]$b.Top, [int]$b.Width, [int]$b.Height, $(if ($window.WindowState -eq 'Maximized') { 1 } else { 0 })
-            }
-            Save-AppSetting
-            Save-Queue
-            $script:Timer.Stop()
+            Close-AppWork
         })
+    Register-CloseRequest $window
+    function Close-AppWork {
+        <# Closing for good: stops the work (a rip or shrink starts that step again next time), remembers
+           the window and saves. Also run when Windows shuts down, with no question. #>
+        $script:WorkClosed = $true
+        $script:Runner.Stop()
+        if ($script:CdJob) { $script:CdJob.Cancel = $true }
+        if ($script:InfoJob) { $script:InfoJob.Cancel = $true }
+        $script:Watcher.Stop = $true
+        $b = $window.RestoreBounds
+        if ($b.Width -gt 0 -and $b.Height -gt 0 -and -not [double]::IsInfinity($b.Width)) {
+            $script:Settings.Window = '{0},{1},{2},{3},{4}' -f [int]$b.Left, [int]$b.Top, [int]$b.Width, [int]$b.Height, $(if ($window.WindowState -eq 'Maximized') { 1 } else { 0 })
+        }
+        Save-AppSetting
+        Save-Queue
+        $script:Timer.Stop()
+    }
     if ($env:DR_SELFTEST -and (Test-Path -LiteralPath $env:DR_SELFTEST)) { . $env:DR_SELFTEST }   # tests only (tools\Test-Start.ps1, not in the release)
     Write-AppLog "Started v$script:AppVersion from $script:ProgramDir"
     [void]$window.ShowDialog()
