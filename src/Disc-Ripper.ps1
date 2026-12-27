@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 # The version lives here and in CHANGELOG.md; Build.cmd stops if they disagree.
 # Two-digit minor: 1.00, 1.01 ... 1.10. The release folder is "Disc Ripper v<version>".
 $script:AppName     = 'Disc Ripper'
-$script:AppVersion  = '1.03'
+$script:AppVersion  = '1.04'
 $script:Description = 'PowerShell/WPF tool for ripping DVDs, Blu-rays and music CDs into a tidy film and music library'
 $script:Copyright   = 'Copyright (c) 2026 Jason Rhodes'
 $script:RepoUrl     = 'https://github.com/jason4bury/Disc-Ripper'
@@ -2051,86 +2051,164 @@ function Show-About {
 #  Help
 # ---------------------------------------------------------------------------
 $script:HelpText = @'
-WHAT IT DOES
+=== Getting started
+## What it does
 Disc Ripper copies your own DVDs, Blu-rays and music CDs onto your PC. Films and TV go into a tidy library that Plex, Jellyfin and Emby understand; music CDs become MP3s with their names, album details and cover filled in. Your discs are only read, never changed.
-
-WHAT YOU NEED
-Films: MakeMKV (makemkv.com) reads DVDs and Blu-rays, and HandBrakeCLI (HandBrake's command-line version, free) shrinks them. Music CDs: ffmpeg (free) makes the MP3s. Disc Ripper finds them by itself in the usual places; Settings shows what it found, lets you point at them, and has an Install button for each (it opens winget, Windows' own installer, in its own window, so you see and answer its questions).
+## What you need
+- Films: MakeMKV (makemkv.com) reads DVDs and Blu-rays, and HandBrakeCLI (HandBrake's command-line version, free) shrinks them.
+- Music CDs: ffmpeg (free) makes the MP3s.
+- Disc Ripper finds them by itself in the usual places; Settings shows what it found, lets you point at them, and has an Install button for each (it opens winget, Windows' own installer, in its own window, so you see and answer its questions).
 MakeMKV is free while in beta; it needs its current beta key (from the makemkv.com forum) or a bought key. If its key or beta has run out, Disc Ripper says so: enter a new key in MakeMKV's own window (Help, Register), then rip again.
+## First time
+1. The first time, Disc Ripper asks where your Films, TV and Music folders are. Pick them, then click Save and start (Later skips it for now). You can change them any time in Settings.
+2. Put a disc in. Disc Ripper notices and reads it (you can turn that off in Settings and press Read disc instead), and picks the right tab: Films for a DVD or Blu-ray, Music CDs for a music CD.
+If the PC has more than one disc drive, pick the one to use at the top. Eject opens the drive.
 
-GETTING STARTED
-The first time, Disc Ripper asks where your Films, TV and Music folders are. Pick them, then click Save and start (Later skips it for now). You can change them any time in Settings.
-Put a disc in. Disc Ripper notices and reads it (you can turn that off in Settings and press Read disc instead), and picks the right tab: Films for a DVD or Blu-ray, Music CDs for a music CD. If the PC has more than one disc drive, pick the one to use at the top. Eject opens the drive.
-
-FILMS (DVD & BLU-RAY)
+=== Films
+## Reading the disc
 Read disc asks MakeMKV what's on the disc (it takes a minute or so, longer for a Blu-ray). Each title is listed with its length, size and chapters. The longest one is ticked as the Main feature; that's usually the film. Tick any others you want too (extras, or each episode of a TV disc).
-Film: type the film's name (it's filled in from the disc's label as a start; Clear empties it) and its year. Look up on TMDb finds the film on The Movie Database and fills in the proper name and year: it needs your own free TMDb key, which you put in Settings (Get a key opens the page). Without one, just type the name and year.
-The film is saved as Films\Film (Year)\Film (Year).mkv. Other ticked titles go in Films\Film (Year)\Other\, which Plex and Jellyfin show as extras.
-TV episodes: type the show's name, the season and the first episode's number. Each ticked title becomes the next episode, in order: TV\Show\Season 01\Show - S01E01.mkv, S01E02 and so on.
+## Naming a film
+- Film: type the film's name (it's filled in from the disc's label as a start; Clear empties it) and its year.
+- Look up on TMDb finds the film on The Movie Database and fills in the proper name and year: it needs your own free TMDb key, which you put in Settings (Get a key opens the page). Without one, just type the name and year.
+- The film is saved as Films\Film (Year)\Film (Year).mkv. Other ticked titles go in Films\Film (Year)\Other\, which Plex and Jellyfin show as extras.
+## TV episodes
+Type the show's name, the season and the first episode's number. Each ticked title becomes the next episode, in order: TV\Show\Season 01\Show - S01E01.mkv, S01E02 and so on.
+## Shrinking
 Shrink with: the HandBrake preset used to make the files smaller (Settings has one for Blu-rays and one for DVDs). "Don't shrink - keep MKV" keeps MakeMKV's copy as it is: the best quality, but a Blu-ray film can be 25 to 40 GB.
 Add to queue puts each ticked title on the queue. A file is never written over: if the name's taken, " (2)" is added.
 
-THE QUEUE
-Each title is ripped (MakeMKV copies it off the disc into the work folder), then shrunk (HandBrakeCLI), then moved into your library under its proper name. One title rips while another shrinks, so you can put the next disc in as soon as the last one is ripped; it doesn't have to wait for the shrinking. A title waits if its disc isn't in the drive, and starts when you put it back.
-The bars show how far each step has got. Pause holds a title before its next step (a running step finishes first); Resume lets it go on. Move up and Move down change the order. Remove takes a title off the list, stopping it if it's running, and its work files are deleted. Open folder shows where it went. Clear finished takes the titles that have finished (or failed) off the list.
-Eject after ripping (Settings) opens the drive when the last title from a disc has been ripped.
+=== The queue
+## How it works
+Each title is ripped (MakeMKV copies it off the disc into the work folder), then shrunk (HandBrakeCLI), then moved into your library under its proper name.
+- One title rips while another shrinks, so you can put the next disc in as soon as the last one is ripped; it doesn't have to wait for the shrinking.
+- A title waits if its disc isn't in the drive, and starts when you put it back.
+## The buttons
+- The bars show how far each step has got.
+- Pause holds a title before its next step (a running step finishes first); Resume lets it go on.
+- Move up and Move down change the order.
+- Remove takes a title off the list, stopping it if it's running, and its work files are deleted.
+- Open folder shows where it went. Clear finished takes the titles that have finished (or failed) off the list.
+- Eject after ripping (Settings) opens the drive when the last title from a disc has been ripped.
+## Safe by design
 The work files are deleted only once the film is safely in its place. If shrinking fails, the ripped MKV stays in the work folder. The queue is kept if you close Disc Ripper: titles that were running start their step again next time.
 
-MUSIC CDS
+=== Music CDs
+## Reading the CD
 Read disc reads the CD's table of contents (where each track starts) and works out its MusicBrainz Disc ID, then asks MusicBrainz (musicbrainz.org, a free music encyclopedia) which album it is. If MusicBrainz knows several versions (different countries or years), Which version is yours? lists them with their year, country, label and barcode to pick from. The cover comes from the Cover Art Archive.
-Check the details: the artist, album, year and genre, and each track's title and artist, can all be changed. Untick any tracks you don't want; Tick all and Untick all tick or untick every track at once.
-Busy: MusicBrainz is sometimes too busy to answer. Disc Ripper asks again by itself (up to four times, waiting a little longer each time) and says so; if it still can't get an answer, press Read disc again a minute later.
-GnuDB: a second free list of CDs, asked when MusicBrainz is busy or doesn't know a CD. GnuDB asks every program for an email address it could reach the user at, so it's only used once you've put your email in Settings (it's sent with each GnuDB look-up). GnuDB's names are typed in by its users and it has no covers, so check them.
-Not found: if neither knows the CD, type the details in yourself. Add to MusicBrainz opens MusicBrainz' own page for adding this CD (you'd need a free account there), so the next person finds it.
-Rip CD reads each track straight off the CD and makes an MP3 of it with ffmpeg, with its tags (title, artist, album artist, album, year, genre, track and disc number) and the cover inside it. The cover is also saved beside the MP3s (cover.jpg, folder.jpg, both or neither: Settings). Stop stops after the track being read. With Eject the CD when it's been ripped ticked (Settings), the drive opens once every track is done.
-Where the MP3s go: the Music folder, named by the pattern in Settings. The usual one is {AlbumArtist}\{Album}\{Artist} - {Title}, such as Music\The Band\The Album\The Band - The Song.mp3. The fields you can use are {AlbumArtist}, {Artist}, {Album}, {Year}, {Track} (01, 02 ...), {Disc}, {Title} and {Genre}; a backslash makes a folder. Anything Windows doesn't allow in a name is swapped or left out.
-Quality (Settings): 320 kbps (plays everywhere), the same size for every second and the most widely played, or V0 (the best variable bit rate, a little smaller).
-Also add to CD Catalogue: if you use CD Catalogue (another Home tool), tick this and the CD is added to its list too, with its tracks and cover. That only happens while CD Catalogue is closed, a backup of its list is made first (in Disc Ripper's folder) and a CD that's already there isn't added twice.
-A scratched CD: each bit is read up to six times; a bit that still won't read becomes a moment of silence, and the track says how many.
+## Checking the details
+The artist, album, year and genre, and each track's title and artist, can all be changed. Untick any tracks you don't want; Tick all and Untick all tick or untick every track at once.
+## When it isn't found
+- Busy: MusicBrainz is sometimes too busy to answer. Disc Ripper asks again by itself (up to four times, waiting a little longer each time) and says so; if it still can't get an answer, press Read disc again a minute later.
+- GnuDB: a second free list of CDs, asked when MusicBrainz is busy or doesn't know a CD. GnuDB asks every program for an email address it could reach the user at, so it's only used once you've put your email in Settings (it's sent with each GnuDB look-up). GnuDB's names are typed in by its users and it has no covers, so check them.
+- Not found: if neither knows the CD, type the details in yourself. Add to MusicBrainz opens MusicBrainz' own page for adding this CD (you'd need a free account there), so the next person finds it.
+## Ripping
+Rip CD reads each track straight off the CD and makes an MP3 of it with ffmpeg, with its tags (title, artist, album artist, album, year, genre, track and disc number) and the cover inside it.
+- The cover is also saved beside the MP3s (cover.jpg, folder.jpg, both or neither: Settings).
+- Stop stops after the track being read. With Eject the CD when it's been ripped ticked (Settings), the drive opens once every track is done.
+- A scratched CD: each bit is read up to six times; a bit that still won't read becomes a moment of silence, and the track says how many.
+## Where the MP3s go
+The Music folder, named by the pattern in Settings. The usual one is {AlbumArtist}\{Album}\{Artist} - {Title}, such as Music\The Band\The Album\The Band - The Song.mp3.
+- The fields you can use are {AlbumArtist}, {Artist}, {Album}, {Year}, {Track} (01, 02 ...), {Disc}, {Title} and {Genre}; a backslash makes a folder.
+- Anything Windows doesn't allow in a name is swapped or left out.
+- Quality (Settings): 320 kbps (plays everywhere), the same size for every second and the most widely played, or V0 (the best variable bit rate, a little smaller).
+## Also add to CD Catalogue
+If you use CD Catalogue (another Home tool), tick this and the CD is added to its list too, with its tracks and cover. That only happens while CD Catalogue is closed, a backup of its list is made first (in Disc Ripper's folder) and a CD that's already there isn't added twice.
 
-KEYBOARD
-F1: this Help. F5: Read disc. Esc in a type-in box: clear it.
-
-SETTINGS
-Folders: Films, TV, Music and the work folder (rips in progress; a Blu-ray needs up to 50 GB free there). Programs: where MakeMKV, HandBrakeCLI and ffmpeg are, with Install buttons. Shrinking: the presets for Blu-rays and DVDs, and whether to keep every audio track and subtitle (otherwise HandBrake keeps its usual choice). Music: quality, naming pattern, the cover picture's name and your email for GnuDB (optional). TMDb key. Eject after ripping, eject after a CD, and read discs as soon as they go in. Look: Light, Dark or the same as Windows (used from the next start). Settings stays open after Save; Close shuts it.
-
-WHERE THINGS ARE KEPT
+=== More
+## Keyboard
+- F1: this Help.
+- F5: Read disc.
+- Esc in a type-in box: clear it.
+## Settings
+- Folders: Films, TV, Music and the work folder (rips in progress; a Blu-ray needs up to 50 GB free there).
+- Programs: where MakeMKV, HandBrakeCLI and ffmpeg are, with Install buttons.
+- Shrinking: the presets for Blu-rays and DVDs, and whether to keep every audio track and subtitle (otherwise HandBrake keeps its usual choice).
+- Music: quality, naming pattern, the cover picture's name and your email for GnuDB (optional).
+- TMDb key.
+- Eject after ripping, eject after a CD, and read discs as soon as they go in.
+- Look: Light, Dark or the same as Windows (used from the next start).
+- Settings stays open after Save; Close shuts it.
+## Where things are kept
 Your settings, TMDb key (encrypted for your Windows account) and the films queue are in %APPDATA%\Disc Ripper. Rips in progress are in the work folder (Settings). About shows the full paths.
-
-PLEASE NOTE
+## Please note
 Only copy discs you own, for your own use, as the law where you live allows.
 This product uses the TMDB API but is not endorsed or certified by TMDB. Album details and Disc IDs come from MusicBrainz (and GnuDB, if you use it) and covers from the Cover Art Archive. MakeMKV, HandBrake and ffmpeg are separate programs with their own licences; Disc Ripper only runs them.
 '@
 
 function Show-Help {
+    <# Help, one page per topic (buttons along the top). -Topic opens a page, such as More. #>
+    param([string]$Topic = 'Getting started', $Owner = $script:Window)
     $x = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Width="940" Height="860" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
-        FontFamily="Segoe UI" FontSize="13.5" Background="{Card}" Foreground="{Ink}">
+        Width="1100" Height="880" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        FontFamily="Segoe UI" FontSize="14.5" Background="{Card}" Foreground="{Ink}">
   <Window.Resources>
 STYLES
   </Window.Resources>
-  <DockPanel Margin="22,18,22,16">
+  <DockPanel Margin="24,18,24,16">
+    <WrapPanel x:Name="HelpTabs" DockPanel.Dock="Top" Margin="0,0,0,14"/>
     <Button x:Name="HelpClose" DockPanel.Dock="Bottom" Content="Close" HorizontalAlignment="Right" MinWidth="80" Margin="0,14,0,0" IsCancel="True" IsDefault="True"/>
-    <ScrollViewer x:Name="HelpScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="HelpHost" Margin="0,0,10,0"/></ScrollViewer>
+    <Border BorderBrush="{Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+      <ScrollViewer x:Name="HelpScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="HelpHost" Margin="0,0,14,0" MaxWidth="880" HorizontalAlignment="Left"/></ScrollViewer>
+    </Border>
   </DockPanel>
 </Window>
 '@
-    $w = New-XamlWindow $x $script:Window
+    $w = New-XamlWindow $x $Owner
     $w.Title = "$script:AppName Help"
-    $hostPanel = $w.FindName('HelpHost')
-    $tb = $null
+    $pages = [ordered]@{}
+    $name = ''
     foreach ($line in ($script:HelpText -split "`r?`n")) {
-        $isHead = $line -cmatch '^[A-Z][A-Z0-9 ,:?&()''-]+$'
-        if ($isHead -or -not $tb) {
-            $tb = New-Object Windows.Controls.TextBlock
-            $tb.TextWrapping = 'Wrap'; $tb.LineHeight = 21; $tb.Margin = '0,0,0,8'
-            [void]$hostPanel.Children.Add($tb)
-        } elseif ($tb.Inlines.Count) { $tb.Inlines.Add((New-Object Windows.Documents.LineBreak)) }
-        $run = New-Object Windows.Documents.Run $line
-        if ($isHead) { $run.FontWeight = 'SemiBold'; $run.Foreground = Get-Brush 'Accent' }
-        $tb.Inlines.Add($run)
+        if ($line -match '^=== (.+)$') { $name = $Matches[1]; $pages[$name] = New-Object System.Collections.Generic.List[string]; continue }
+        if ($name) { $pages[$name].Add($line) }
     }
+    $state = @{ Window = $w; Pages = $pages; Host = $w.FindName('HelpHost'); Scroll = $w.FindName('HelpScroll'); Tabs = $w.FindName('HelpTabs'); Buttons = @{} }
+    $state.Show = {
+        param($st, [string]$Page)
+        $hostPanel = $st.Host
+        $hostPanel.Children.Clear()
+        foreach ($k in $st.Buttons.Keys) {
+            $b = $st.Buttons[$k]
+            if ($k -eq $Page) { $b.Style = $st.Window.FindResource('Accent') } else { $b.ClearValue([Windows.FrameworkElement]::StyleProperty) }
+        }
+        $title = New-Object Windows.Controls.TextBlock
+        $title.Text = $Page; $title.FontSize = 22; $title.FontWeight = 'SemiBold'; $title.Margin = '0,0,0,4'
+        [void]$hostPanel.Children.Add($title)
+        foreach ($line in $st.Pages[$Page]) {
+            if (-not $line.Trim()) { continue }
+            $tb = New-Object Windows.Controls.TextBlock
+            $tb.TextWrapping = 'Wrap'; $tb.LineHeight = 22
+            if ($line -match '^## (.+)$') {
+                $tb.Text = $Matches[1]; $tb.FontWeight = 'SemiBold'; $tb.FontSize = 16; $tb.Foreground = Get-Brush 'Accent'; $tb.Margin = '0,16,0,6'
+                [void]$hostPanel.Children.Add($tb); continue
+            }
+            $mark = ''
+            if ($line -match '^(\d+)\. (.+)$') { $mark = "$($Matches[1])."; $line = $Matches[2] }
+            elseif ($line -match '^- (.+)$') { $mark = [string][char]0x2022; $line = $Matches[1] }
+            if ($mark) {
+                $row = New-Object Windows.Controls.DockPanel
+                $row.Margin = '6,2,0,4'
+                $m = New-Object Windows.Controls.TextBlock
+                $m.Text = $mark; $m.Width = 26; $m.Foreground = Get-Brush 'Accent'; $m.FontWeight = 'SemiBold'; $m.LineHeight = 22
+                [Windows.Controls.DockPanel]::SetDock($m, 'Left')
+                $tb.Text = $line
+                [void]$row.Children.Add($m); [void]$row.Children.Add($tb)
+                [void]$hostPanel.Children.Add($row); continue
+            }
+            $tb.Text = $line; $tb.Margin = '0,0,0,6'
+            [void]$hostPanel.Children.Add($tb)
+        }
+        $st.Scroll.ScrollToTop()
+    }
+    foreach ($p in $pages.Keys) {
+        $b = New-Object Windows.Controls.Button
+        $b.Content = $p; $b.Margin = '0,0,8,8'; $b.MinWidth = 90; $b.Tag = @{ St = $state; Page = $p }
+        $b.Add_Click({ & $this.Tag.St.Show $this.Tag.St $this.Tag.Page })
+        $state.Buttons[$p] = $b
+        [void]$state.Tabs.Children.Add($b)
+    }
+    if (-not $pages.Contains($Topic)) { $Topic = @($pages.Keys)[0] }
+    & $state.Show $state $Topic
     $w.FindName('HelpClose').Add_Click({ [Windows.Window]::GetWindow($this).Close() })
     [void]$w.ShowDialog()
 }
